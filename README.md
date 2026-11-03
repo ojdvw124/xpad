@@ -7,6 +7,7 @@ Salida: minijack del iPad → cable minijack‑RCA → entrada LINE de un canal 
 - **Pad**: un golpe. Al volver a disparar el mismo pad se corta el anterior, como en el hardware.
 - **Roll**: mantén un pad y arrastra el dedo hasta la tira ROLL · BEAT. Desliza por la tira para cambiar entre 1/1 y 1/16, vuelve al pad o suelta para parar.
 - **Roll con dos dedos**: mantén uno o varios pads y toca la tira con otro dedo. Si tocas solo la tira, hace roll del último pad (el que tiene el LED azul).
+- **Cambiar de pad sin parar el roll**: deja un dedo en la tira (p. ej. 1/4) y toca otro pad con la otra mano. El roll pasa a ese pad en el siguiente golpe, sin perder el ritmo, y sigue en él aunque lo sueltes. Si mantienes dos pads, hacen roll los dos.
 - **TAP**: marca 4–8 golpes al ritmo del tema. Fija el BPM y la fase (el primer tiempo).
 - **− / +**: ajuste de ±0,1 BPM; si lo mantienes, se repite.
 - **NUDGE ◀ ▶**: un toque mueve la fase 5 ms; si lo mantienes, la va desplazando poco a poco (como el pitch bend de un CDJ).

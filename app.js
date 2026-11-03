@@ -209,24 +209,38 @@ function setBpmExact(bpm) {
 // ---------- rolls ----------
 const rolls = PADS.map(() => null);  // { div, first }
 
-function setRoll(i, d) {
+// `ref` is the latest roll hit already heard on any pad (-1 if none): a pad that takes
+// over a roll continues on that beat instead of starting a new one.
+function setRoll(i, d, ref = -1) {
   const cur = rolls[i];
   if (cur && cur.div === d) return;
   if (cur) cancelFuture(i);
   const now = ctx.currentTime + 0.003;
   const step = stepSec(d);
-  const last = lastHit[i];
+  const own = lastHit[i];
+  const last = Math.max(own, ref);
   let first;
   if (state.quantize) {
     first = gridNext(step, Math.max(now, last + step * 0.5));
     // A grid point that passed a moment ago still counts: fire right away.
     const prevGrid = first - step;
     if (!cur && now - prevGrid < 0.025 && last < prevGrid - step * 0.5) first = now;
+  } else if (ref >= 0) {
+    first = ref + Math.ceil((Math.max(now, own + step * 0.5) - ref) / step - 1e-6) * step;
   } else {
-    first = Math.max(now, last + step);
+    first = Math.max(now, own + step);
   }
   rolls[i] = { div: d, first };
   tick();
+}
+
+// Start time of the last hit of pad `i` that has already begun playing.
+function lastStarted(i) {
+  const now = ctx.currentTime;
+  let t = lastHit[i] <= now ? lastHit[i] : -1;
+  for (const v of pending[i]) if (v.start <= now && v.start > t) t = v.start;
+  if (t < 0 && rolls[i] && lastHit[i] > now) t = lastHit[i] - stepSec(rolls[i].div);
+  return t;
 }
 
 function stopRoll(i) {
@@ -377,11 +391,12 @@ function onSurfaceDown(e) {
   if (h.pad == null && h.cell == null) return;
   e.preventDefault();
   if (h.pad != null) {
-    pointers.set(e.pointerId, { pad: h.pad, cell: null });
+    pointers.set(e.pointerId, { pad: h.pad, cell: null, seq: 0 });
     lastPad = h.pad;
-    playVoice(h.pad, ctx.currentTime);
+    // While a roll is running the new pad takes it over on the beat, so no off-grid hit.
+    if (!rolls.some(Boolean)) playVoice(h.pad, ctx.currentTime);
   } else {
-    pointers.set(e.pointerId, { pad: null, cell: h.cell });
+    pointers.set(e.pointerId, { pad: null, cell: h.cell, seq: ++touchSeq });
   }
   recompute();
 }
@@ -391,6 +406,7 @@ function onSurfaceMove(e) {
   const cell = hitTest(e.clientX, e.clientY).cell;
   if (cell === p.cell) return;
   p.cell = cell;
+  if (cell != null) p.seq = ++touchSeq;
   recompute();
 }
 function onSurfaceUp(e) {
@@ -403,24 +419,34 @@ window.addEventListener('pointermove', onSurfaceMove);
 window.addEventListener('pointerup', onSurfaceUp);
 window.addEventListener('pointercancel', onSurfaceUp);
 
-// A finger that started on a pad rolls that pad while it is over the strip.
-// A finger that started on the strip rolls every held pad, or the last pad played.
+// While a finger is on the strip, the roll plays every pad being touched. Touching a
+// different pad hands the roll over to it on the beat; with no pad touched, the pads
+// that were rolling keep going (at first: the pads the strip fingers came from, or the
+// last pad played). The latest strip finger sets the roll value.
+let touchSeq = 0;
+let rollTargets = [];
 function recompute() {
-  const held = [...new Set([...pointers.values()].filter((p) => p.pad != null).map((p) => p.pad))];
-  const desired = new Map();
-  for (const p of pointers.values()) {
-    if (p.cell == null) continue;
-    if (p.pad != null) desired.set(p.pad, p.cell);
-    else (held.length ? held : [lastPad]).forEach((i) => desired.set(i, p.cell));
+  const ptrs = [...pointers.values()];
+  const held = [...new Set(ptrs.filter((p) => p.pad != null && p.cell == null).map((p) => p.pad))];
+  const onStrip = ptrs.filter((p) => p.cell != null);
+  let div = null, targets = [];
+  if (onStrip.length) {
+    div = onStrip.reduce((a, b) => (b.seq > a.seq ? b : a)).cell;
+    if (held.length) targets = held;
+    else if (rollTargets.length) targets = rollTargets;
+    else {
+      const origin = [...new Set(onStrip.filter((p) => p.pad != null).map((p) => p.pad))];
+      targets = origin.length ? origin : [lastPad];
+    }
   }
-  PADS.forEach((_, i) => {
-    if (desired.has(i)) setRoll(i, desired.get(i));
-    else stopRoll(i);
-  });
+  rollTargets = targets;
 
-  const activeCells = new Set(desired.values());
-  for (const p of pointers.values()) if (p.cell != null) activeCells.add(p.cell);
-  cellEls.forEach((c, k) => c.classList.toggle('active', activeCells.has(k)));
+  let ref = -1;
+  PADS.forEach((_, i) => { if (rolls[i]) ref = Math.max(ref, lastStarted(i)); });
+  PADS.forEach((_, i) => { if (!targets.includes(i)) stopRoll(i); });
+  targets.forEach((i) => setRoll(i, div, ref));
+
+  cellEls.forEach((c, k) => c.classList.toggle('active', k === div));
   padEls.forEach((el, i) => {
     el.classList.toggle('held', held.includes(i));
     el.classList.toggle('rolling', !!rolls[i]);
