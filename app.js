@@ -28,6 +28,7 @@ const state = {
   volume: 0.875,             // 0.875 = 0 dB
   quantize: true,
   autoOffset: 0,             // AUTO BPM phase calibration, set with NUDGE
+  linkOffset: 0,             // Traktor LINK phase calibration, set with NUDGE
   pads: PADS.map(() => ({ pitch: 0, decay: 1 })),
 };
 loadState();
@@ -40,6 +41,7 @@ function loadState() {
     if (typeof s.volume === 'number') state.volume = clamp(s.volume, 0, 1);
     if (typeof s.quantize === 'boolean') state.quantize = s.quantize;
     if (typeof s.autoOffset === 'number') state.autoOffset = clamp(s.autoOffset, -0.3, 0.3);
+    if (typeof s.linkOffset === 'number') state.linkOffset = clamp(s.linkOffset, -0.3, 0.3);
     if (Array.isArray(s.pads)) s.pads.forEach((p, i) => {
       if (!state.pads[i] || !p) return;
       if (typeof p.pitch === 'number') state.pads[i].pitch = clamp(p.pitch, -12, 12);
@@ -489,11 +491,13 @@ function repeatButton(el, fn) {
     t1 = setTimeout(() => { t2 = setInterval(fn, 60); }, 400);
   }, () => { clearTimeout(t1); clearInterval(t2); });
 }
-repeatButton($('bpmDown'), () => { stopAuto(); setBpm(state.bpm - 0.1); });
-repeatButton($('bpmUp'), () => { stopAuto(); setBpm(state.bpm + 0.1); });
+// While locked to Traktor the tempo comes from Traktor, so TAP and -/+ do nothing.
+repeatButton($('bpmDown'), () => { if (linkLocked()) return; stopAuto(); setBpm(state.bpm - 0.1); });
+repeatButton($('bpmUp'), () => { if (linkLocked()) return; stopAuto(); setBpm(state.bpm + 0.1); });
 
 let taps = [];
 holdButton($('tap'), (e) => {
+  if (linkLocked()) return;
   stopAuto();
   const t = heardAt(e.timeStamp);
   if (taps.length && t - taps[taps.length - 1] > 2) taps = [];
@@ -522,10 +526,11 @@ function nudge(el, dir) {
 nudge($('nudgeFwd'), 1);
 nudge($('nudgeBack'), -1);
 
-// With AUTO on, nudging also calibrates the detected phase (and is remembered).
+// With AUTO or LINK on, nudging also calibrates their phase (and is remembered).
 function shiftPhase(d) {
   anchor += d;
   if (auto.on) state.autoOffset = clamp(state.autoOffset + d, -0.3, 0.3);
+  if (linkLocked()) state.linkOffset = clamp(state.linkOffset + d, -0.3, 0.3);
 }
 
 function renderQuant() {
@@ -557,6 +562,7 @@ let workletReady = null;
 
 async function startAuto(testSource) {
   if (auto.on) return;
+  setLink(false);
   setAutoText('…');
   try {
     if (!ctx.audioWorklet) throw new Error('AudioWorklet');
@@ -766,6 +772,118 @@ function renderMeter() {
 holdButton($('auto'), () => { if (auto.on) stopAuto(); else startAuto(); });
 renderAuto();
 
+// ---------- Traktor LINK ----------
+// The bridge on the Traktor Mac (bridge/xpad_bridge.py) joins Traktor's Ableton Link
+// session and sends tempo and beat position over a WebSocket. Clocks are matched with
+// ping/pong (the fastest round trip wins), then the grid follows Link's beat timeline,
+// bar included. Link beats are "heard" times, like our own anchor.
+const LINK_SAMPLES = 30;
+const LINK_SNAP = 0.03;              // phase errors above this jump, smaller ones glide
+
+const link = {
+  on: false, ws: null, connected: false, peers: 0, locked: false,
+  sync: [], offset: null, pingTimer: 0, retryTimer: 0,
+};
+const bridgeServed = location.protocol === 'http:';
+
+function linkLocked() { return link.on && link.locked; }
+
+function setLink(on) {
+  if (on === link.on) return;
+  link.on = on;
+  if (on) {
+    stopAuto();
+    linkConnect();
+  } else {
+    clearInterval(link.pingTimer);
+    clearTimeout(link.retryTimer);
+    if (link.ws) { link.ws.onclose = null; link.ws.close(); }
+    Object.assign(link, { ws: null, connected: false, locked: false, peers: 0 });
+  }
+  renderLink();
+}
+
+function linkConnect() {
+  if (!bridgeServed) { renderLink(); return; }
+  let ws;
+  try { ws = new WebSocket(`ws://${location.host}/ws`); } catch (e) { return linkRetry(); }
+  link.ws = ws;
+  ws.onopen = () => {
+    Object.assign(link, { connected: true, sync: [], offset: null });
+    // A quick burst for a first clock estimate, then a ping every second.
+    for (let k = 0; k < 10; k++) setTimeout(linkPing, k * 40);
+    clearInterval(link.pingTimer);
+    link.pingTimer = setInterval(linkPing, 1000);
+    renderLink();
+  };
+  ws.onmessage = (e) => {
+    let m;
+    try { m = JSON.parse(e.data); } catch (err) { return; }
+    if (m.type === 'pong') onPong(m);
+    else if (m.type === 'state') onLinkState(m);
+  };
+  ws.onclose = () => {
+    clearInterval(link.pingTimer);
+    Object.assign(link, { ws: null, connected: false, locked: false });
+    renderLink();
+    linkRetry();
+  };
+}
+
+function linkRetry() {
+  clearTimeout(link.retryTimer);
+  if (link.on) link.retryTimer = setTimeout(linkConnect, 1000);
+}
+
+function linkPing() {
+  if (link.ws && link.ws.readyState === 1) link.ws.send(JSON.stringify({ type: 'ping', c: performance.now() }));
+}
+
+function onPong(m) {
+  const rtt = performance.now() - m.c;
+  link.sync.push({ rtt, offset: m.s - (m.c + rtt / 2) });
+  if (link.sync.length > LINK_SAMPLES) link.sync.shift();
+  link.offset = link.sync.reduce((a, b) => (b.rtt < a.rtt ? b : a)).offset;
+}
+
+function onLinkState(m) {
+  if (!link.on) return;
+  link.peers = m.peers;
+  const wasLocked = link.locked;
+  link.locked = m.peers > 0 && link.offset != null;
+  if (link.locked !== wasLocked) renderLink();
+  if (!link.locked) return;
+
+  if (Math.abs(m.tempo - state.bpm) > 1e-4) setBpmExact(m.tempo);
+  const perf = m.t - link.offset;
+  const target = heardAt(perf) - m.beat * spb() + state.linkOffset;
+  const bar = 4 * spb();
+  let err = (((target - anchor) % bar) + bar) % bar;
+  if (err > bar / 2) err -= bar;
+  anchor += !wasLocked || Math.abs(err) > LINK_SNAP ? err : 0.25 * err;
+}
+
+function renderLink() {
+  const b = $('link');
+  b.classList.toggle('on', link.on);
+  b.classList.toggle('searching', link.on && !link.locked);
+  b.classList.toggle('locked', linkLocked());
+  let info = 'OFF';
+  if (link.on) {
+    if (!bridgeServed) info = 'ABRE EL PUENTE';
+    else if (!link.connected) info = 'SIN PUENTE';
+    else if (!link.peers) info = 'SIN TRAKTOR';
+    else info = 'SYNC';
+  }
+  $('linkInfo').textContent = info;
+  $('tap').classList.toggle('disabled', linkLocked());
+}
+
+holdButton($('link'), () => setLink(!link.on));
+// Opened from the bridge: follow Traktor straight away.
+if (bridgeServed) setLink(true);
+renderLink();
+
 // ---------- display loop ----------
 const beatEls = [...$('beats').children];
 let lastFrame = performance.now();
@@ -869,7 +987,7 @@ loadSamples().then(() => {
   powerMsg.textContent = 'No se pudieron cargar los sonidos: ' + err.message;
 });
 
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 recompute();

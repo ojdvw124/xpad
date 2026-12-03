@@ -24,6 +24,31 @@ Salida: minijack del iPad → cable minijack‑RCA → entrada LINE de un canal 
 
 Los ajustes se guardan en el iPad.
 
+## Sincronizar con Traktor (LINK)
+La app sigue el reloj de Traktor por **Ableton Link**: BPM, beat y compás. Necesitas SYNC en los decks de Traktor, el iPad y el Mac en la **misma wifi** y Traktor Pro 3 o 4.
+
+**En el Mac de Traktor**
+1. Abre Traktor y activa **LINK** en la barra superior. En Preferences, Ableton Link tiene que estar activado.
+2. Haz doble clic en `bridge/start.command`. La primera vez instala lo que necesita (hace falta internet) y puede pedirte permiso para aceptar conexiones entrantes: acéptalo.
+   Si macOS no deja abrirlo: clic derecho → Abrir → Abrir.
+3. La ventana muestra una dirección (`http://…:8770/`) y un QR. Déjala abierta mientras pinchas.
+
+**En el iPad**
+1. Escanea el QR con la cámara o escribe la dirección en Safari.
+2. Toca **ON**. El botón **LINK** se enciende solo y abajo pone **SYNC**: ya va con Traktor. TAP y −/+ quedan desactivados porque el tempo lo marca Traktor.
+3. Si quieres, Compartir → Añadir a pantalla de inicio. Será un segundo icono; el de siempre sigue funcionando sin puente.
+4. **Calibración, una vez**: si el roll suena un pelín antes o después del bombo, corrígelo con NUDGE. La app recuerda el ajuste.
+
+**Qué indica debajo de LINK**
+- **SYNC**: enganchada a Traktor.
+- **SIN TRAKTOR**: el puente está en marcha, pero Traktor no tiene LINK activado. La app mantiene el último BPM y vuelve a dejar usar TAP.
+- **SIN PUENTE**: no encuentra el Mac (puente cerrado o wifi distinta). Reintenta sola cada segundo.
+- **ABRE EL PUENTE**: has abierto la app de GitHub Pages. LINK solo funciona abriendo la dirección que muestra el puente.
+
+**Cosas a saber**
+- Abierta desde el puente, la app no tiene modo sin conexión ni AUTO BPM por micro (Safari solo los permite en webs HTTPS). Tampoco puede impedir que se apague la pantalla: pon Ajustes → Pantalla y brillo → Bloqueo automático → **Nunca**.
+- La wifi del local puede bloquear la conexión entre aparatos. Si sale SIN PUENTE estando todo encendido, usa un router de viaje propio o el punto de acceso de un móvil para los dos.
+
 ## Publicarla (una sola vez)
 Safari solo permite el modo offline si la app se sirve por HTTPS.
 

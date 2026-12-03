@@ -140,6 +140,7 @@ button {
 .btn.auto.searching .led { background: var(--lcd); animation: blink .6s steps(2) infinite; }
 .btn.auto.locked .led { background: var(--glow); box-shadow: 0 0 8px var(--glow); }
 @keyframes blink { 50% { opacity: .2; } }
+.sub { font-size: clamp(8px, 1.1vh, 10px); letter-spacing: .12em; color: var(--dim); text-align: center; white-space: nowrap; }
 .meter { height: 4px; border-radius: 2px; background: #222428; overflow: hidden; }
 .meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #3a8f5c, #e6c14a 70%, #e0533a); }
 
@@ -340,3 +341,4 @@ button {
   .top { flex-wrap: wrap; }
   .block.grow { display: none; }
 }
+.btn.disabled { opacity: .35; }
