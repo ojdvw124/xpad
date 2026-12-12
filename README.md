@@ -1,12 +1,29 @@
-# X-PAD (estilo RMX-1000) para iPad
+# ROLLPAD para iPad
 
-Web app para Safari. Una vez instalada en la pantalla de inicio funciona sin internet.
-Salida: minijack del iPad → cable minijack‑RCA → entrada LINE de un canal de la Xone:96.
+Sampler de rolls y efectos para DJs. Web app para Safari: una vez instalada en la pantalla de inicio funciona sin internet.
+Salida: minijack del iPad → cable minijack‑RCA → entrada LINE de un canal de la mesa (Xone:96, DJM…).
+
+*ROLLPAD es un nombre provisional.*
+
+## Novedades de la versión 2
+- **4 bancos de 16 sonidos** (A DRUMS · B PERC · C FX · D BASS). Los bancos B–D se generan por código, sin samples de terceros. Al cambiar de banco con un roll en marcha, el siguiente golpe ya suena con el sonido nuevo.
+- **Tus propios sonidos**: AJUSTES → Sonidos → CARGAR… en cualquier pad (WAV, MP3, M4A, AIFF; hasta 30 s). Se guardan en el iPad.
+- **Efectos sincronizados al BPM**: ECHO, REVERB, FLANGER, TRANS, CRUSH y SWEEP, más FILTER (izquierda paso bajo, derecha paso alto).
+- **REC**: graba lo que sale de la app y lo guarda o comparte (AirDrop, Archivos, Instagram…).
+- **MIDI**: mesas Pioneer DJM y controladores por USB a través del puente del Mac. Pads, rolls, bancos y efectos se pueden mapear con APRENDER. El tempo puede seguir el MIDI clock de la mesa.
+- **Teclado** (Mac o iPad con teclado): 1–4 pads · Q W E R T roll · ESPACIO tap · F efecto · B banco.
+- Interfaz nueva con panel de efectos y pad XY, y un motor más estable: el reloj de los rolls corre en un hilo aparte y los destellos de los pads no fuerzan repintados.
+
+## Efectos
+- Elige el efecto y el tiempo (1/4 … 4 beats) y **toca el pad XY**: suena mientras lo tocas. Arriba y abajo cambia la cantidad de efecto (WET); izquierda y derecha cambia el parámetro de cada efecto (FEEDBACK, SIZE, DEPTH, GATE, BITS o RESO).
+- **HOLD** deja el efecto puesto sin tocar el pad XY.
+- ECHO y REVERB dejan sonar la cola al soltar, como en una mesa.
+- **FILTER**: gira a la izquierda para quitar agudos y a la derecha para quitar graves. Con doble toque vuelve al centro (OFF).
 
 ## Cómo se toca
 - **Pad**: un golpe. Al volver a disparar el mismo pad se corta el anterior, como en el hardware.
 - **Roll**: mantén un pad y arrastra el dedo hasta la tira ROLL · BEAT. Desliza por la tira para cambiar entre 1/1 y 1/16, vuelve al pad o suelta para parar.
-- **Roll con dos dedos**: mantén uno o varios pads y toca la tira con otro dedo. Si tocas solo la tira, hace roll del último pad (el que tiene el LED azul).
+- **Roll con dos dedos**: mantén uno o varios pads y toca la tira con otro dedo. Si tocas solo la tira, hace roll del último pad (el que tiene el LED encendido).
 - **Cambiar de pad sin parar el roll**: deja un dedo en la tira (p. ej. 1/4) y toca otro pad con la otra mano. El roll pasa a ese pad en el siguiente golpe, sin perder el ritmo, y sigue en él aunque lo sueltes. Si mantienes dos pads, hacen roll los dos.
 - **TAP**: marca 4–8 golpes al ritmo del tema. Fija el BPM y la fase (el primer tiempo).
 - **− / +**: ajuste de ±0,1 BPM; si lo mantienes, se repite.
@@ -33,21 +50,48 @@ La app sigue el reloj de Traktor por **Ableton Link**: BPM, beat y compás. Nece
    Si macOS no deja abrirlo: clic derecho → Abrir → Abrir.
 3. La ventana muestra una dirección (`http://…:8770/`) y un QR. Déjala abierta mientras pinchas.
 
+**Arranque automático (instalado en este Mac)**
+- El puente arranca solo al encender el Mac y se reinicia si se cierra: no hace falta abrir `start.command`.
+- Mientras Traktor o Rekordbox no tengan LINK activado, el puente espera fuera de Link. En cuanto los detecta, se une a su sesión y adopta su tempo, así nunca les cambia el BPM.
+- En el iPad, abre `http://192.168.0.193:8770/` (o `http://admins-MacBook-Pro.local:8770/`) y añádelo a la pantalla de inicio. Desde la app de GitHub Pages, el botón LINK también lleva ahí.
+- La app se ejecuta desde una copia en `~/Library/Application Support/ROLLPAD`. **Después de cambiar la app, vuelve a abrir `bridge/autostart-on.command`** para actualizar esa copia.
+- Registro: `~/Library/Logs/rollpad-bridge.log`. Para quitar el arranque automático: `bridge/autostart-off.command`.
+- Si usas una VPN, desactívala o permite las conexiones de red local: si no, el iPad no llega al puente y el puente no ve a Traktor.
+
 **En el iPad**
 1. Escanea el QR con la cámara o escribe la dirección en Safari.
-2. Toca **ON**. El botón **LINK** se enciende solo y abajo pone **SYNC**: ya va con Traktor. TAP y −/+ quedan desactivados porque el tempo lo marca Traktor.
+2. Toca **ON**. El botón **LINK** se enciende solo y debajo de SYNC pone **TRAKTOR · SYNC**: ya va con Traktor. TAP y −/+ quedan desactivados porque el tempo lo marca Traktor.
 3. Si quieres, Compartir → Añadir a pantalla de inicio. Será un segundo icono; el de siempre sigue funcionando sin puente.
 4. **Calibración, una vez**: si el roll suena un pelín antes o después del bombo, corrígelo con NUDGE. La app recuerda el ajuste.
 
-**Qué indica debajo de LINK**
-- **SYNC**: enganchada a Traktor.
+**Qué indica debajo de SYNC**
+- **TRAKTOR · SYNC**: enganchada a Traktor.
 - **SIN TRAKTOR**: el puente está en marcha, pero Traktor no tiene LINK activado. La app mantiene el último BPM y vuelve a dejar usar TAP.
 - **SIN PUENTE**: no encuentra el Mac (puente cerrado o wifi distinta). Reintenta sola cada segundo.
-- **ABRE EL PUENTE**: has abierto la app de GitHub Pages. LINK solo funciona abriendo la dirección que muestra el puente.
+- LINK solo funciona abriendo la dirección que muestra el puente. Desde GitHub Pages, al tocar LINK la app te lo recuerda.
 
 **Cosas a saber**
 - Abierta desde el puente, la app no tiene modo sin conexión ni AUTO BPM por micro (Safari solo los permite en webs HTTPS). Tampoco puede impedir que se apague la pantalla: pon Ajustes → Pantalla y brillo → Bloqueo automático → **Nunca**.
+- Los sonidos cargados con CARGAR… se guardan por dirección: los de la app de GitHub Pages no aparecen en la del puente, y al revés.
 - La wifi del local puede bloquear la conexión entre aparatos. Si sale SIN PUENTE estando todo encendido, usa un router de viaje propio o el punto de acceso de un móvil para los dos.
+
+## Mesas Pioneer y MIDI por USB
+Safari en el iPad no puede leer MIDI. Por eso la mesa o el controlador se conectan por USB **al Mac del puente**, y el puente lo manda al iPad por wifi. En Chrome o Edge, en un ordenador, también funciona conectándolos directamente.
+
+1. Conecta la mesa (DJM) o el controlador al Mac por USB. Las DJM necesitan el driver de Pioneer DJ instalado en el Mac.
+2. Abre `bridge/start.command`. La primera vez instala el soporte MIDI (hace falta internet). La ventana muestra `MIDI: conectado …` con el nombre de cada aparato.
+3. Abre la app en el iPad desde la dirección del puente. En AJUSTES → MIDI verás los aparatos conectados.
+
+**Seguir el tempo de la mesa (MIDI clock)**
+- En la DJM, activa la salida MIDI y pulsa **START**: la mesa envía MIDI clock con el BPM de su contador.
+- En la app, toca **MIDI** en SYNC. Debajo pondrá **CLOCK · SYNC** (tempo y fase) o **CLOCK · SOLO BPM** si la mesa no ha mandado START.
+- Si el roll va un pelín antes o después, corrígelo con NUDGE. Se guarda.
+
+**Mapear controles**
+- Por defecto, las notas 36–39 tocan los pads 1–4 y las notas 40–44 los rolls 1/1…1/16 (lo habitual en controladores de pads).
+- AJUSTES → MIDI → **APRENDER** junto a la función y mueve el control: botón, pad, knob o fader. FILTER, FX X, FX WET y VOLUME aceptan knobs y faders.
+
+**Sacar el audio por USB a la mesa**: si iPadOS reconoce la mesa como tarjeta de sonido (class compliant), la app suena por ahí sin más; Safari no permite elegir canal. Si no la reconoce, usa el cable minijack‑RCA.
 
 ## Publicarla (una sola vez)
 Safari solo permite el modo offline si la app se sirve por HTTPS.
@@ -71,7 +115,7 @@ Safari solo permite el modo offline si la app se sirve por HTTPS.
 - Si iPadOS pausa el audio (llamada, Siri…), la app muestra ON otra vez: tócalo.
 
 ## Cambiar algo
-- Sonidos: sustituye los WAV de `samples/` (mismos nombres).
-- Después de cambiar cualquier archivo, sube el número de `CACHE` en `sw.js` (`xpad-v2`, …) para que el iPad descargue la versión nueva.
+- Sonidos: desde la app (AJUSTES → Sonidos), o sustituyendo los WAV de `samples/` (mismos nombres). Los bancos B–D están en `sounds.js`.
+- Después de cambiar cualquier archivo, sube el número de `CACHE` en `sw.js` (`rollpad-v2`, …) para que el iPad descargue la versión nueva.
 
 Probar en el Mac: `python3 -m http.server 8765` dentro de esta carpeta y abre http://localhost:8765.

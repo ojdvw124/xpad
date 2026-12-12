@@ -6,9 +6,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="X-PAD">
-<meta name="theme-color" content="#0b0c0d">
-<title>X-PAD</title>
+<meta name="apple-mobile-web-app-title" content="ROLLPAD">
+<meta name="theme-color" content="#08090b">
+<title>ROLLPAD</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" href="icons/icon-192.png">
@@ -17,14 +17,16 @@
 <body>
 <main class="unit" id="unit">
   <header class="brand">
-    <span class="logo">X-PAD</span>
+    <span class="logo">ROLL<b>PAD</b></span>
+    <nav class="banks" id="banks" aria-label="Bancos"></nav>
     <span class="rule"></span>
-    <span class="model">DRUM ROLL SAMPLER · RMX-1000 STYLE</span>
+    <button class="chip rec" id="rec"><span class="led"></span><span id="recText">REC</span></button>
+    <button class="chip" id="settingsBtn" aria-label="Ajustes">AJUSTES</button>
   </header>
 
   <section class="top">
     <div class="block bpm-block">
-      <div class="label">BPM</div>
+      <div class="label">BPM <span class="src" id="bpmSrc">MANUAL</span></div>
       <div class="lcd"><span class="ghost">888.8</span><span class="val" id="bpm">128.0</span></div>
       <div class="beats" id="beats"><i></i><i></i><i></i><i></i></div>
     </div>
@@ -44,18 +46,13 @@
       </div>
     </div>
     <div class="block">
-      <div class="label">QUANTIZE</div>
-      <button class="btn toggle" id="quant">ON</button>
-    </div>
-    <div class="block">
-      <div class="label">AUTO BPM</div>
-      <button class="btn toggle auto" id="auto"><span class="led"></span><span id="autoText">AUTO</span></button>
-      <div class="meter"><i id="meter"></i></div>
-    </div>
-    <div class="block">
-      <div class="label">TRAKTOR</div>
-      <button class="btn toggle auto" id="link"><span class="led"></span><span>LINK</span></button>
-      <div class="sub" id="linkInfo">OFF</div>
+      <div class="label">SYNC</div>
+      <div class="row">
+        <button class="btn toggle auto" id="auto"><span class="led"></span><span id="autoText">AUTO</span></button>
+        <button class="btn toggle auto" id="link"><span class="led"></span><span>LINK</span></button>
+        <button class="btn toggle auto" id="clock"><span class="led"></span><span>MIDI</span></button>
+      </div>
+      <div class="sync-info"><div class="meter"><i id="meter"></i></div><span class="sub" id="syncInfo">OFF</span></div>
     </div>
     <div class="block grow"></div>
     <div class="block">
@@ -63,21 +60,63 @@
     </div>
   </section>
 
-  <section class="channels" id="channels"></section>
+  <div class="main">
+    <div class="left">
+      <section class="channels" id="channels"></section>
 
-  <section class="strip-wrap">
-    <div class="label">ROLL · BEAT</div>
-    <div class="strip" id="strip"></div>
-  </section>
+      <section class="strip-wrap">
+        <div class="strip-head">
+          <span class="label">ROLL · BEAT</span>
+          <button class="mini toggle" id="quant">QUANTIZE ON</button>
+        </div>
+        <div class="strip" id="strip"></div>
+      </section>
 
-  <section class="pads" id="pads"></section>
+      <section class="pads" id="pads"></section>
+    </div>
+
+    <aside class="fx" id="fx">
+      <div class="fx-head">
+        <span class="label">FX</span>
+        <span class="sub" id="fxInfo"></span>
+      </div>
+      <div class="fx-types" id="fxTypes"></div>
+      <div class="fx-beats" id="fxBeats"></div>
+      <div class="xy" id="xy">
+        <div class="xy-grid"></div>
+        <div class="xy-dot" id="xyDot"></div>
+        <span class="xy-x" id="xyX">FEEDBACK →</span>
+        <span class="xy-y">WET ↑</span>
+      </div>
+      <div class="fx-row">
+        <div class="knob" id="filter"></div>
+        <button class="btn toggle hold" id="fxHold">HOLD</button>
+      </div>
+    </aside>
+  </div>
 </main>
 
+<div class="sheet hidden" id="sheet">
+  <div class="sheet-card">
+    <header class="sheet-head">
+      <span class="logo small">AJUSTES</span>
+      <button class="chip" id="sheetClose">CERRAR</button>
+    </header>
+    <div class="sheet-body" id="sheetBody"></div>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"><span id="toastText"></span><button class="chip" id="toastBtn"></button></div>
+
 <div class="power" id="power">
+  <div class="logo big">ROLL<b>PAD</b></div>
   <button class="power-btn" id="powerBtn"><span>ON</span></button>
   <p id="powerMsg">Cargando sonidos…</p>
 </div>
 
+<input type="file" id="fileInput" accept="audio/*,.wav,.mp3,.m4a,.aif,.aiff,.caf" hidden>
+
+<script src="sounds.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

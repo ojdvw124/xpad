@@ -1,26 +1,93 @@
 'use strict';
 
 // ---------- config ----------
-const PADS = [
-  { id: 'kick',  name: 'KICK',   file: 'samples/kick.wav' },
-  { id: 'snare', name: 'SNARE',  file: 'samples/snare.wav' },
-  { id: 'clap',  name: 'CLAP',   file: 'samples/clap.wav' },
-  { id: 'hihat', name: 'HI-HAT', file: 'samples/hihat.wav' },
+const VERSION = '2.0';
+const BANKS = [
+  { label: 'DRUMS', color: '#4fd0ff', sounds: [
+    { name: 'KICK', file: 'samples/kick.wav' },
+    { name: 'SNARE', file: 'samples/snare.wav' },
+    { name: 'CLAP', file: 'samples/clap.wav' },
+    { name: 'HI-HAT', file: 'samples/hihat.wav' },
+  ] },
+  { label: 'PERC', color: '#6dffa8', sounds: [
+    { name: 'RIM', synth: 'rim' },
+    { name: 'TOM', synth: 'tom' },
+    { name: 'SHAKER', synth: 'shaker' },
+    { name: 'OPEN HAT', synth: 'openhat' },
+  ] },
+  { label: 'FX', color: '#ff6fd8', sounds: [
+    { name: 'RISER', synth: 'riser' },
+    { name: 'LASER', synth: 'laser' },
+    { name: 'SIREN', synth: 'siren' },
+    { name: 'CRASH', synth: 'crash' },
+  ] },
+  { label: 'BASS', color: '#ffb547', sounds: [
+    { name: '808', synth: 'sub808' },
+    { name: 'STAB', synth: 'stab' },
+    { name: 'COWBELL', synth: 'cowbell' },
+    { name: 'REVERSE', synth: 'revcrash' },
+  ] },
 ];
+const SOUNDS = BANKS.flatMap((b) => b.sounds);
+const NPADS = 4;
+
 // Roll values in beats (1/1 = one beat).
 const DIVS = [
-  { label: '1/1',  beats: 1 },
-  { label: '1/2',  beats: 1 / 2 },
-  { label: '1/4',  beats: 1 / 4 },
-  { label: '1/8',  beats: 1 / 8 },
+  { label: '1/1', beats: 1 },
+  { label: '1/2', beats: 1 / 2 },
+  { label: '1/4', beats: 1 / 4 },
+  { label: '1/8', beats: 1 / 8 },
   { label: '1/16', beats: 1 / 16 },
+];
+// send: the dry signal stays and the effect is added (tails ring out on release).
+// insert: the effect replaces the dry signal as WET goes up.
+const FX_TYPES = [
+  { id: 'echo', name: 'ECHO', mode: 'send', x: 'FEEDBACK' },
+  { id: 'reverb', name: 'REVERB', mode: 'send', x: 'SIZE' },
+  { id: 'flanger', name: 'FLANGER', mode: 'send', x: 'DEPTH' },
+  { id: 'trans', name: 'TRANS', mode: 'insert', x: 'GATE' },
+  { id: 'crush', name: 'CRUSH', mode: 'insert', x: 'BITS' },
+  { id: 'sweep', name: 'SWEEP', mode: 'insert', x: 'RESO' },
+];
+const FX_BEATS = [
+  { label: '1/4', beats: 1 / 4 },
+  { label: '1/2', beats: 1 / 2 },
+  { label: '3/4', beats: 3 / 4 },
+  { label: '1', beats: 1 },
+  { label: '2', beats: 2 },
+  { label: '4', beats: 4 },
 ];
 const BPM_MIN = 60, BPM_MAX = 200;
 const LOOKAHEAD = 0.04;      // seconds scheduled ahead
 const TICK_MS = 8;
 const NUDGE_RATE = 0.04;     // phase shift per second while nudge is held (4%)
 const NUDGE_STEP = 0.005;    // phase shift per nudge tap
-const STORE_KEY = 'xpad-v1';
+const STORE_KEY = 'xpad-v1'; // kept from 1.x so settings carry over
+const MAX_FILE = 15 * 1024 * 1024;
+
+// MIDI targets. Keys look like "n0.36" (note 36, channel 1) or "c*.7" (CC 7, any channel).
+const MIDI_TARGETS = [
+  ...Array.from({ length: NPADS }, (_, i) => ({ id: 'pad' + i, name: 'Pad ' + (i + 1) })),
+  ...DIVS.map((d, k) => ({ id: 'roll' + k, name: 'Roll ' + d.label })),
+  ...BANKS.map((b, k) => ({ id: 'bank' + k, name: 'Banco ' + 'ABCD'[k] })),
+  { id: 'bankNext', name: 'Banco siguiente' },
+  { id: 'tap', name: 'TAP' },
+  { id: 'fx', name: 'FX on (mientras se pulsa)' },
+  { id: 'fxHold', name: 'FX HOLD' },
+  { id: 'fxNext', name: 'FX siguiente' },
+  { id: 'quant', name: 'QUANTIZE' },
+  { id: 'filter', name: 'FILTER (knob/fader)', cont: true },
+  { id: 'fxX', name: 'FX X (knob/fader)', cont: true },
+  { id: 'fxY', name: 'FX WET (knob/fader)', cont: true },
+  { id: 'volume', name: 'VOLUME (knob/fader)', cont: true },
+];
+const DEFAULT_MAP = {
+  'n*.36': 'pad0', 'n*.37': 'pad1', 'n*.38': 'pad2', 'n*.39': 'pad3',
+  'n*.40': 'roll0', 'n*.41': 'roll1', 'n*.42': 'roll2', 'n*.43': 'roll3', 'n*.44': 'roll4',
+};
+
+// The Mac that runs the bridge. Its .local name stays the same on any wifi.
+const HOME_BRIDGE = 'http://admins-MacBook-Pro.local:8770/';
 
 // ---------- state ----------
 const state = {
@@ -29,7 +96,13 @@ const state = {
   quantize: true,
   autoOffset: 0,             // AUTO BPM phase calibration, set with NUDGE
   linkOffset: 0,             // Traktor LINK phase calibration, set with NUDGE
-  pads: PADS.map(() => ({ pitch: 0, decay: 1 })),
+  clockOffset: 0,            // MIDI clock phase calibration, set with NUDGE
+  bank: 0,
+  sounds: SOUNDS.map(() => ({ pitch: 0, decay: 1, custom: null })),
+  filter: 0,                 // -1 low-pass … 0 off … +1 high-pass
+  fx: { type: 'echo', beat: 3, x: 0.5, y: 0.6 },
+  midiMap: { ...DEFAULT_MAP },
+  bridgeUrl: HOME_BRIDGE,    // where LINK sends the GitHub Pages app
 };
 loadState();
 
@@ -40,13 +113,33 @@ function loadState() {
     if (typeof s.bpm === 'number') state.bpm = clamp(s.bpm, BPM_MIN, BPM_MAX);
     if (typeof s.volume === 'number') state.volume = clamp(s.volume, 0, 1);
     if (typeof s.quantize === 'boolean') state.quantize = s.quantize;
-    if (typeof s.autoOffset === 'number') state.autoOffset = clamp(s.autoOffset, -0.3, 0.3);
-    if (typeof s.linkOffset === 'number') state.linkOffset = clamp(s.linkOffset, -0.3, 0.3);
-    if (Array.isArray(s.pads)) s.pads.forEach((p, i) => {
-      if (!state.pads[i] || !p) return;
-      if (typeof p.pitch === 'number') state.pads[i].pitch = clamp(p.pitch, -12, 12);
-      if (typeof p.decay === 'number') state.pads[i].decay = clamp(p.decay, 0, 1);
+    ['autoOffset', 'linkOffset', 'clockOffset'].forEach((k) => {
+      if (typeof s[k] === 'number') state[k] = clamp(s[k], -0.3, 0.3);
     });
+    if (typeof s.bridgeUrl === 'string' && /^http:\/\/[^\s/]+\/?$/.test(s.bridgeUrl)) state.bridgeUrl = s.bridgeUrl;
+    if (Number.isInteger(s.bank)) state.bank = clamp(s.bank, 0, BANKS.length - 1);
+    // 1.x saved four pads as `pads`; they are the first bank now.
+    const list = Array.isArray(s.sounds) ? s.sounds : Array.isArray(s.pads) ? s.pads : [];
+    list.forEach((p, i) => {
+      if (!state.sounds[i] || !p) return;
+      if (typeof p.pitch === 'number') state.sounds[i].pitch = clamp(p.pitch, -12, 12);
+      if (typeof p.decay === 'number') state.sounds[i].decay = clamp(p.decay, 0, 1);
+      if (typeof p.custom === 'string') state.sounds[i].custom = p.custom.slice(0, 80);
+    });
+    if (typeof s.filter === 'number') state.filter = clamp(s.filter, -1, 1);
+    if (s.fx && typeof s.fx === 'object') {
+      if (FX_TYPES.some((t) => t.id === s.fx.type)) state.fx.type = s.fx.type;
+      if (Number.isInteger(s.fx.beat)) state.fx.beat = clamp(s.fx.beat, 0, FX_BEATS.length - 1);
+      if (typeof s.fx.x === 'number') state.fx.x = clamp(s.fx.x, 0, 1);
+      if (typeof s.fx.y === 'number') state.fx.y = clamp(s.fx.y, 0, 1);
+    }
+    if (s.midiMap && typeof s.midiMap === 'object') {
+      const ids = new Set(MIDI_TARGETS.map((t) => t.id));
+      state.midiMap = {};
+      for (const [k, v] of Object.entries(s.midiMap)) {
+        if (/^[nc][0-9*]{1,2}\.\d{1,3}$/.test(k) && ids.has(v)) state.midiMap[k] = v;
+      }
+    }
   } catch (e) { /* storage unavailable */ }
 }
 
@@ -60,18 +153,30 @@ function saveState() {
 
 function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
 const $ = (id) => document.getElementById(id);
+const soundIndex = (pad) => state.bank * NPADS + pad;
+const padSound = (pad) => state.sounds[soundIndex(pad)];
 
 // ---------- audio graph ----------
+// pads -> master -> filter (LP, HP) -> FX (dry + sends) -> bus -> limiter -> out
 const AC = window.AudioContext || window.webkitAudioContext;
 const ctx = new AC({ latencyHint: 'interactive' });
 const master = ctx.createGain();
+const lpf = ctx.createBiquadFilter();
+const hpf = ctx.createBiquadFilter();
+lpf.type = 'lowpass';
+hpf.type = 'highpass';
+lpf.frequency.value = 20000;
+hpf.frequency.value = 10;
+const fxIn = ctx.createGain();
+const dry = ctx.createGain();
+const bus = ctx.createGain();
 const limiter = ctx.createDynamicsCompressor();
 limiter.threshold.value = -1;
 limiter.knee.value = 0;
 limiter.ratio.value = 20;
 limiter.attack.value = 0.001;
 limiter.release.value = 0.08;
-master.connect(limiter).connect(ctx.destination);
+master.connect(lpf).connect(hpf).connect(fxIn).connect(dry).connect(bus).connect(limiter).connect(ctx.destination);
 
 function volumeDb(v) { return v <= 0 ? -Infinity : -42 + 48 * v; }
 function applyVolume() {
@@ -80,14 +185,264 @@ function applyVolume() {
 }
 applyVolume();
 
+function applyFilter() {
+  const v = state.filter, now = ctx.currentTime;
+  const lp = v < -0.02 ? 20000 * Math.pow(150 / 20000, -v) : 20000;
+  const hp = v > 0.02 ? 20 * Math.pow(6000 / 20, v) : 10;
+  const q = 0.8 + 3 * Math.abs(v);
+  lpf.frequency.setTargetAtTime(lp, now, 0.015);
+  hpf.frequency.setTargetAtTime(hp, now, 0.015);
+  lpf.Q.setTargetAtTime(v < -0.02 ? q : 0.7, now, 0.015);
+  hpf.Q.setTargetAtTime(v > 0.02 ? q : 0.7, now, 0.015);
+}
+applyFilter();
+
+// ---------- effects ----------
+function makeIR(seconds) {
+  const len = Math.ceil(seconds * ctx.sampleRate);
+  const b = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+  }
+  return b;
+}
+
+function crushCurve(bits) {
+  const n = 2048, steps = Math.pow(2, bits) / 2, c = new Float32Array(n);
+  for (let i = 0; i < n; i++) c[i] = Math.round((i / (n - 1) * 2 - 1) * steps) / steps;
+  return c;
+}
+
+const effects = {};
+FX_TYPES.forEach((t) => {
+  const send = ctx.createGain();
+  const wet = ctx.createGain();
+  send.gain.value = 0;
+  wet.gain.value = 0;
+  fxIn.connect(send);
+  wet.connect(bus);
+  effects[t.id] = { send, wet };
+});
+(() => {
+  const e = effects.echo;
+  e.delay = ctx.createDelay(6);
+  e.fb = ctx.createGain();
+  const hp = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter();
+  hp.type = 'highpass'; hp.frequency.value = 250;
+  lp.type = 'lowpass'; lp.frequency.value = 6000;
+  e.send.connect(e.delay);
+  e.delay.connect(hp).connect(lp).connect(e.fb).connect(e.delay);
+  e.delay.connect(e.wet);
+})();
+(() => {
+  const e = effects.reverb;
+  // One convolver per room size: swapping a convolver's buffer is not allowed everywhere.
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass'; hp.frequency.value = 180;
+  e.send.connect(hp);
+  e.rooms = [1.2, 2.6, 5].map((sec) => {
+    const conv = ctx.createConvolver();
+    conv.buffer = makeIR(sec);
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    hp.connect(g).connect(conv).connect(e.wet);
+    return g;
+  });
+  e.size = -1;
+})();
+(() => {
+  const e = effects.flanger;
+  e.delay = ctx.createDelay(0.05);
+  e.delay.delayTime.value = 0.005;
+  e.fb = ctx.createGain();
+  e.lfo = ctx.createOscillator();
+  e.depth = ctx.createGain();
+  e.lfo.connect(e.depth).connect(e.delay.delayTime);
+  e.lfo.start();
+  e.send.connect(e.delay);
+  e.delay.connect(e.fb).connect(e.delay);
+  e.delay.connect(e.wet);
+})();
+(() => {
+  const e = effects.trans;
+  e.gate = ctx.createGain();
+  e.send.connect(e.gate).connect(e.wet);
+  e.next = null;
+})();
+(() => {
+  const e = effects.crush;
+  e.shaper = ctx.createWaveShaper();
+  e.bits = 0;
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass'; lp.frequency.value = 9000;
+  e.send.connect(e.shaper).connect(lp).connect(e.wet);
+})();
+(() => {
+  const e = effects.sweep;
+  e.bp = ctx.createBiquadFilter();
+  e.bp.type = 'bandpass';
+  e.bp.frequency.value = 1500;
+  e.lfo = ctx.createOscillator();
+  e.depth = ctx.createGain();
+  e.depth.gain.value = 1300;
+  e.lfo.connect(e.depth).connect(e.bp.frequency);
+  e.lfo.start();
+  const makeup = ctx.createGain();
+  makeup.gain.value = 2;
+  e.send.connect(e.bp).connect(makeup).connect(e.wet);
+})();
+
+const fx = { active: false, hold: false, touch: false, midi: false };
+const fxType = () => FX_TYPES.find((t) => t.id === state.fx.type);
+const fxBeatSec = () => FX_BEATS[state.fx.beat].beats * spb();
+
+// Parameters that follow the tempo or the X axis.
+function applyFxParams() {
+  const now = ctx.currentTime, x = state.fx.x, sec = fxBeatSec();
+  const e = effects;
+  e.echo.delay.delayTime.setTargetAtTime(clamp(sec, 0.01, 5.9), now, 0.02);
+  e.echo.fb.gain.setTargetAtTime(0.15 + 0.72 * x, now, 0.02);
+  const size = Math.min(2, Math.floor(x * 3));
+  if (size !== e.reverb.size) {
+    e.reverb.size = size;
+    e.reverb.rooms.forEach((g, k) => g.gain.setTargetAtTime(k === size ? 1 : 0, now, 0.03));
+  }
+  e.flanger.lfo.frequency.setTargetAtTime(1 / Math.max(sec * 2, 0.05), now, 0.02);
+  e.flanger.depth.gain.setTargetAtTime(0.0008 + 0.0035 * x, now, 0.02);
+  e.flanger.fb.gain.setTargetAtTime(0.2 + 0.65 * x, now, 0.02);
+  const bits = Math.round(12 - 10 * x);
+  if (bits !== e.crush.bits) { e.crush.bits = bits; e.crush.shaper.curve = crushCurve(bits); }
+  e.sweep.lfo.frequency.setTargetAtTime(1 / Math.max(sec, 0.05), now, 0.02);
+  e.sweep.bp.Q.setTargetAtTime(1 + 14 * x, now, 0.02);
+}
+
+// Which effect is heard, and how much of it.
+function applyFx() {
+  const now = ctx.currentTime;
+  fx.active = fx.touch || fx.midi || fx.hold;
+  const cur = fxType(), y = state.fx.y;
+  FX_TYPES.forEach((t) => {
+    const e = effects[t.id];
+    const on = fx.active && t.id === cur.id;
+    e.send.gain.setTargetAtTime(on ? 1 : 0, now, 0.005);
+    // A send effect keeps its wet level after release so the echo or reverb tail rings out.
+    if (on) e.wet.gain.setTargetAtTime(t.mode === 'send' ? y * 1.1 : y, now, 0.01);
+    else if (t.mode === 'insert' || t.id === 'flanger') e.wet.gain.setTargetAtTime(0, now, 0.01);
+  });
+  dry.gain.setTargetAtTime(fx.active && cur.mode === 'insert' ? 1 - y : 1, now, 0.01);
+  renderFx();
+}
+
+// TRANS cuts the sound on and off in time: gate events are scheduled from tick().
+function scheduleTrans(now, horizon) {
+  const e = effects.trans, g = e.gate.gain;
+  const on = fx.active && state.fx.type === 'trans';
+  if (!on) {
+    if (e.next !== null) { g.cancelScheduledValues(0); g.setValueAtTime(1, now); e.next = null; }
+    return;
+  }
+  const step = fxBeatSec();
+  const duty = 0.1 + 0.8 * state.fx.x;
+  if (e.next === null) {
+    g.cancelScheduledValues(0);
+    g.setValueAtTime(1, now);
+    e.next = gridNext(step, now);
+    // Already inside an "off" part of the step: close now.
+    const prev = e.next - step;
+    if (now > prev + duty * step) g.setValueAtTime(0, now + 0.003);
+  }
+  while (e.next < horizon) {
+    const t = e.next, off = t + duty * step;
+    g.setValueAtTime(0, t);
+    g.linearRampToValueAtTime(1, t + 0.003);
+    g.setValueAtTime(1, off);
+    g.linearRampToValueAtTime(0, off + 0.003);
+    e.next = t + step;
+  }
+}
+function resetTrans() { effects.trans.next = null; }
+
+// ---------- sample loading ----------
 const buffers = [];
-async function loadSamples() {
-  await Promise.all(PADS.map(async (p, i) => {
-    const res = await fetch(p.file);
-    const data = await res.arrayBuffer();
-    buffers[i] = await new Promise((ok, fail) => ctx.decodeAudioData(data, ok, fail));
+const defaultBuffers = [];
+
+async function loadDefaults() {
+  await Promise.all(SOUNDS.map(async (s, i) => {
+    let buf;
+    if (s.file) {
+      const res = await fetch(s.file);
+      buf = await decode(await res.arrayBuffer());
+    } else {
+      buf = await SYNTH.make(s.synth);
+    }
+    defaultBuffers[i] = buf;
+    if (!buffers[i]) buffers[i] = buf;
   }));
 }
+
+function decode(data) {
+  return new Promise((ok, fail) => ctx.decodeAudioData(data, ok, fail));
+}
+
+// User samples live in IndexedDB, so they survive reloads and work offline.
+const store = (() => {
+  let dbp = null;
+  function db() {
+    dbp = dbp || new Promise((ok, fail) => {
+      const r = indexedDB.open('rollpad', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('samples');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => fail(r.error);
+    });
+    return dbp;
+  }
+  async function run(mode, fn) {
+    const d = await db();
+    return new Promise((ok, fail) => {
+      const tx = d.transaction('samples', mode);
+      const req = fn(tx.objectStore('samples'));
+      tx.oncomplete = () => ok(req && req.result);
+      tx.onerror = () => fail(tx.error);
+    });
+  }
+  return {
+    get: (k) => run('readonly', (s) => s.get(k)),
+    put: (k, v) => run('readwrite', (s) => s.put(v, k)),
+    del: (k) => run('readwrite', (s) => s.delete(k)),
+  };
+})();
+
+async function loadCustom() {
+  await Promise.all(state.sounds.map(async (s, i) => {
+    if (!s.custom) return;
+    try {
+      const data = await store.get(i);
+      if (!data) { s.custom = null; return; }
+      buffers[i] = await decode(data.slice(0));
+    } catch (e) { s.custom = null; }
+  }));
+}
+
+async function setCustomSample(i, file) {
+  if (file.size > MAX_FILE) throw new Error('El archivo pasa de 15 MB');
+  const data = await file.arrayBuffer();
+  const buf = await decode(data.slice(0));
+  if (buf.duration > 30) throw new Error('El sonido dura más de 30 s');
+  await store.put(i, data);
+  buffers[i] = buf;
+  state.sounds[i].custom = file.name.replace(/\.[^.]+$/, '').slice(0, 80);
+  saveState();
+}
+
+async function resetSample(i) {
+  try { await store.del(i); } catch (e) { /* ignore */ }
+  buffers[i] = defaultBuffers[i];
+  state.sounds[i].custom = null;
+  saveState();
+}
+
+const soundName = (i) => (state.sounds[i].custom ? state.sounds[i].custom.toUpperCase() : SOUNDS[i].name);
 
 // Context time of the sample that is reaching the speakers at performance time `perf`.
 function heardAt(perf) {
@@ -103,16 +458,17 @@ function heardAt(perf) {
 const heardNow = () => heardAt(performance.now());
 
 // ---------- voices ----------
-const lastVoice = PADS.map(() => null);
-const pending = PADS.map(() => []);   // voices not yet ended
-const lastHit = PADS.map(() => -1);   // start time of last scheduled hit
+const lastVoice = Array(NPADS).fill(null);
+const pending = Array.from({ length: NPADS }, () => []);   // voices not yet ended
+const lastHit = Array(NPADS).fill(-1);                     // start time of last scheduled hit
 const flashQueue = [];
 const ownHits = [];                   // start times of our own hits, masked out of AUTO BPM
 
 function playVoice(i, t) {
-  const buf = buffers[i];
+  const si = soundIndex(i);
+  const buf = buffers[si];
   if (!buf) return;
-  const p = state.pads[i];
+  const p = state.sounds[si];
   const rate = Math.pow(2, p.pitch / 12);
   const src = ctx.createBufferSource();
   src.buffer = buf;
@@ -205,11 +561,13 @@ function setBpmExact(bpm) {
   state.bpm = bpm;
   anchor = now - pos * spb();
   renderBpm();
+  applyFxParams();
+  resetTrans();
   saveState();
 }
 
 // ---------- rolls ----------
-const rolls = PADS.map(() => null);  // { div, first }
+const rolls = Array(NPADS).fill(null);  // { div, first }
 
 // `ref` is the latest roll hit already heard on any pad (-1 if none): a pad that takes
 // over a roll continues on that beat instead of starting a new one.
@@ -268,40 +626,55 @@ function tick() {
       playVoice(i, t);
     }
   });
+  scheduleTrans(now, horizon + 0.02);
 }
-setInterval(tick, TICK_MS);
+
+// The scheduler runs from a worker timer: main-thread timers get delayed while the
+// page is busy drawing, and a late tick means a late roll hit.
+(() => {
+  try {
+    const src = `setInterval(() => postMessage(0), ${TICK_MS});`;
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    w.onmessage = tick;
+  } catch (e) {
+    setInterval(tick, TICK_MS);
+  }
+})();
 
 // ---------- build UI ----------
 const padEls = [];
 const cellEls = [];
+const knobRenders = [];
 
-PADS.forEach((p, i) => {
+for (let i = 0; i < NPADS; i++) {
   const ch = document.createElement('div');
   ch.className = 'channel';
   const kp = document.createElement('div');
   const kd = document.createElement('div');
   ch.append(kp, kd);
   $('channels').append(ch);
-  makeKnob(kp, {
+  knobRenders.push(makeKnob(kp, {
     label: 'PITCH', min: -12, max: 12, def: 0, bipolar: true,
-    get: () => state.pads[i].pitch,
-    set: (v) => { state.pads[i].pitch = Math.abs(v) < 0.15 ? 0 : Math.round(v * 10) / 10; },
+    get: () => padSound(i).pitch,
+    set: (v) => { padSound(i).pitch = Math.abs(v) < 0.15 ? 0 : Math.round(v * 10) / 10; },
     fmt: (v) => (v > 0 ? '+' : '') + v.toFixed(1) + ' st',
-  });
-  makeKnob(kd, {
+  }));
+  knobRenders.push(makeKnob(kd, {
     label: 'DECAY', min: 0, max: 1, def: 1,
-    get: () => state.pads[i].decay,
-    set: (v) => { state.pads[i].decay = v; },
+    get: () => padSound(i).decay,
+    set: (v) => { padSound(i).decay = v; },
     fmt: (v) => Math.round(v * 100) + '%',
-  });
+  }));
 
   const pad = document.createElement('div');
   pad.className = 'pad';
   pad.dataset.pad = i;
-  pad.innerHTML = `<span class="pad-led"></span><span class="pad-name">${p.name}</span>`;
+  pad.innerHTML = '<span class="pad-glow"></span><span class="pad-num"></span><span class="pad-led"></span><span class="pad-name"></span>';
+  pad.querySelector('.pad-num').textContent = i + 1;
   $('pads').append(pad);
   padEls.push(pad);
-});
+}
+const padGlows = padEls.map((el) => el.querySelector('.pad-glow'));
 
 DIVS.forEach((d, k) => {
   const c = document.createElement('div');
@@ -312,7 +685,35 @@ DIVS.forEach((d, k) => {
   cellEls.push(c);
 });
 
-makeKnob($('volume'), {
+const bankEls = BANKS.map((b, k) => {
+  const el = document.createElement('button');
+  el.className = 'bank';
+  el.style.setProperty('--c', b.color);
+  el.innerHTML = `<b>${'ABCD'[k]}</b><span>${b.label}</span>`;
+  holdButton(el, () => setBank(k));
+  $('banks').append(el);
+  return el;
+});
+
+function setBank(k) {
+  if (k === state.bank) return;
+  state.bank = k;
+  renderBank();
+  saveState();
+}
+
+function renderBank() {
+  const b = BANKS[state.bank];
+  document.documentElement.style.setProperty('--accent', b.color);
+  bankEls.forEach((el, k) => el.classList.toggle('on', k === state.bank));
+  padEls.forEach((el, i) => {
+    el.querySelector('.pad-name').textContent = soundName(soundIndex(i));
+    el.classList.toggle('custom', !!padSound(i).custom);
+  });
+  knobRenders.forEach((r) => r());
+}
+
+const renderVolume = makeKnob($('volume'), {
   label: 'VOLUME', min: 0, max: 1, def: 0.875,
   get: () => state.volume,
   set: (v) => { state.volume = v; applyVolume(); },
@@ -320,6 +721,13 @@ makeKnob($('volume'), {
     const db = volumeDb(v);
     return db === -Infinity ? '−∞ dB' : (db > 0 ? '+' : '') + db.toFixed(1) + ' dB';
   },
+});
+
+const renderFilter = makeKnob($('filter'), {
+  label: 'FILTER', min: -1, max: 1, def: 0, bipolar: true,
+  get: () => state.filter,
+  set: (v) => { state.filter = Math.abs(v) < 0.04 ? 0 : v; applyFilter(); },
+  fmt: (v) => (v < -0.02 ? 'LOW ' + Math.round(-v * 100) : v > 0.02 ? 'HIGH ' + Math.round(v * 100) : 'OFF'),
 });
 
 function makeKnob(host, o) {
@@ -371,36 +779,130 @@ function makeKnob(host, o) {
   body.addEventListener('pointerup', end);
   body.addEventListener('pointercancel', end);
   render();
+  return render;
 }
 
+// ---------- FX panel ----------
+const fxTypeEls = FX_TYPES.map((t) => {
+  const el = document.createElement('button');
+  el.className = 'fx-type';
+  el.textContent = t.name;
+  holdButton(el, () => setFxType(t.id));
+  $('fxTypes').append(el);
+  return el;
+});
+const fxBeatEls = FX_BEATS.map((b, k) => {
+  const el = document.createElement('button');
+  el.className = 'fx-beat';
+  el.textContent = b.label;
+  holdButton(el, () => { state.fx.beat = k; applyFxParams(); resetTrans(); renderFx(); saveState(); });
+  $('fxBeats').append(el);
+  return el;
+});
+
+function setFxType(id) {
+  if (id === state.fx.type) return;
+  state.fx.type = id;
+  resetTrans();
+  applyFx();
+  saveState();
+}
+
+function renderFx() {
+  const t = fxType();
+  fxTypeEls.forEach((el, k) => el.classList.toggle('on', FX_TYPES[k].id === t.id));
+  fxBeatEls.forEach((el, k) => el.classList.toggle('on', k === state.fx.beat));
+  $('xyX').textContent = t.x + ' →';
+  $('fxHold').classList.toggle('on', fx.hold);
+  $('xy').classList.toggle('active', fx.active);
+  const dot = $('xyDot').style;
+  dot.left = state.fx.x * 100 + '%';
+  dot.top = (1 - state.fx.y) * 100 + '%';
+  $('fxInfo').textContent = fx.active ? `${t.name} · ${FX_BEATS[state.fx.beat].label} · ${Math.round(state.fx.y * 100)}%` : `${t.name} · ${FX_BEATS[state.fx.beat].label}`;
+}
+
+(() => {
+  const xy = $('xy');
+  let id = null, rect = null;
+  const move = (e) => {
+    state.fx.x = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+    state.fx.y = clamp(1 - (e.clientY - rect.top) / rect.height, 0, 1);
+    applyFxParams();
+    applyFx();
+  };
+  xy.addEventListener('pointerdown', (e) => {
+    if (id !== null) return;
+    e.preventDefault();
+    xy.setPointerCapture(e.pointerId);
+    id = e.pointerId;
+    rect = xy.getBoundingClientRect();
+    fx.touch = true;
+    if (state.fx.type === 'trans') resetTrans();
+    move(e);
+  });
+  xy.addEventListener('pointermove', (e) => { if (e.pointerId === id) move(e); });
+  const up = (e) => {
+    if (e.pointerId !== id) return;
+    id = null;
+    fx.touch = false;
+    applyFx();
+    saveState();
+  };
+  xy.addEventListener('pointerup', up);
+  xy.addEventListener('pointercancel', up);
+})();
+
+function toggleHold() {
+  fx.hold = !fx.hold;
+  resetTrans();
+  applyFx();
+}
+holdButton($('fxHold'), toggleHold);
+
 // ---------- pads + strip touch ----------
-const pointers = new Map();  // pointerId -> { pad: index|null, cell: index|null }
+const pointers = new Map();  // pointer/MIDI/key id -> { pad: index|null, cell: index|null, seq }
 let lastPad = 0;
 
-function hitTest(x, y) {
-  const el = document.elementFromPoint(x, y);
-  if (!el) return { pad: null, cell: null };
-  const pad = el.closest('.pad');
-  const cell = el.closest('.cell');
-  return {
-    pad: pad ? +pad.dataset.pad : null,
-    cell: cell ? +cell.dataset.cell : null,
+// Hit testing on cached rectangles: no layout work while fingers move.
+let geo = null;
+function measure() {
+  geo = {
+    pads: padEls.map((el) => el.getBoundingClientRect()),
+    cells: cellEls.map((el) => el.getBoundingClientRect()),
   };
+}
+const inside = (r, x, y) => x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+window.addEventListener('resize', () => { geo = null; });
+window.addEventListener('orientationchange', () => { geo = null; });
+
+function hitTest(x, y) {
+  if (!geo) measure();
+  const pad = geo.pads.findIndex((r) => inside(r, x, y));
+  const cell = geo.cells.findIndex((r) => inside(r, x, y));
+  return { pad: pad < 0 ? null : pad, cell: cell < 0 ? null : cell };
+}
+
+function padDown(id, pad) {
+  pointers.set(id, { pad, cell: null, seq: 0 });
+  lastPad = pad;
+  // While a roll is running the new pad takes it over on the beat, so no off-grid hit.
+  if (!rolls.some(Boolean)) playVoice(pad, ctx.currentTime);
+  recompute();
+}
+function cellDown(id, cell) {
+  pointers.set(id, { pad: null, cell, seq: ++touchSeq });
+  recompute();
+}
+function release(id) {
+  if (pointers.delete(id)) recompute();
 }
 
 function onSurfaceDown(e) {
   const h = hitTest(e.clientX, e.clientY);
   if (h.pad == null && h.cell == null) return;
   e.preventDefault();
-  if (h.pad != null) {
-    pointers.set(e.pointerId, { pad: h.pad, cell: null, seq: 0 });
-    lastPad = h.pad;
-    // While a roll is running the new pad takes it over on the beat, so no off-grid hit.
-    if (!rolls.some(Boolean)) playVoice(h.pad, ctx.currentTime);
-  } else {
-    pointers.set(e.pointerId, { pad: null, cell: h.cell, seq: ++touchSeq });
-  }
-  recompute();
+  if (h.pad != null) padDown(e.pointerId, h.pad);
+  else cellDown(e.pointerId, h.cell);
 }
 function onSurfaceMove(e) {
   const p = pointers.get(e.pointerId);
@@ -411,15 +913,11 @@ function onSurfaceMove(e) {
   if (cell != null) p.seq = ++touchSeq;
   recompute();
 }
-function onSurfaceUp(e) {
-  if (!pointers.delete(e.pointerId)) return;
-  recompute();
-}
-$('pads').addEventListener('pointerdown', onSurfaceDown);
+$('pads').addEventListener('pointerdown', (e) => { geo = null; onSurfaceDown(e); });
 $('strip').addEventListener('pointerdown', onSurfaceDown);
 window.addEventListener('pointermove', onSurfaceMove);
-window.addEventListener('pointerup', onSurfaceUp);
-window.addEventListener('pointercancel', onSurfaceUp);
+window.addEventListener('pointerup', (e) => release(e.pointerId));
+window.addEventListener('pointercancel', (e) => release(e.pointerId));
 
 // While a finger is on the strip, the roll plays every pad being touched. Touching a
 // different pad hands the roll over to it on the beat; with no pad touched, the pads
@@ -444,8 +942,8 @@ function recompute() {
   rollTargets = targets;
 
   let ref = -1;
-  PADS.forEach((_, i) => { if (rolls[i]) ref = Math.max(ref, lastStarted(i)); });
-  PADS.forEach((_, i) => { if (!targets.includes(i)) stopRoll(i); });
+  for (let i = 0; i < NPADS; i++) if (rolls[i]) ref = Math.max(ref, lastStarted(i));
+  for (let i = 0; i < NPADS; i++) if (!targets.includes(i)) stopRoll(i);
   targets.forEach((i) => setRoll(i, div, ref));
 
   cellEls.forEach((c, k) => c.classList.toggle('active', k === div));
@@ -458,11 +956,15 @@ function recompute() {
 
 function releaseAll() {
   pointers.clear();
+  fx.touch = false;
+  fx.midi = false;
+  applyFx();
   recompute();
 }
 
 // ---------- tempo controls ----------
-function renderBpm() { $('bpm').textContent = state.bpm.toFixed(1); }
+const bpmEl = $('bpm');
+function renderBpm() { bpmEl.textContent = state.bpm.toFixed(1); }
 renderBpm();
 
 function holdButton(el, onDown, onUp) {
@@ -491,15 +993,16 @@ function repeatButton(el, fn) {
     t1 = setTimeout(() => { t2 = setInterval(fn, 60); }, 400);
   }, () => { clearTimeout(t1); clearInterval(t2); });
 }
-// While locked to Traktor the tempo comes from Traktor, so TAP and -/+ do nothing.
-repeatButton($('bpmDown'), () => { if (linkLocked()) return; stopAuto(); setBpm(state.bpm - 0.1); });
-repeatButton($('bpmUp'), () => { if (linkLocked()) return; stopAuto(); setBpm(state.bpm + 0.1); });
+// While locked to Traktor or MIDI clock the tempo comes from outside, so TAP and -/+ do nothing.
+const extLocked = () => linkLocked() || clockLocked();
+repeatButton($('bpmDown'), () => { if (extLocked()) return; stopAuto(); setBpm(state.bpm - 0.1); });
+repeatButton($('bpmUp'), () => { if (extLocked()) return; stopAuto(); setBpm(state.bpm + 0.1); });
 
 let taps = [];
-holdButton($('tap'), (e) => {
-  if (linkLocked()) return;
+function doTap(perf) {
+  if (extLocked()) return;
   stopAuto();
-  const t = heardAt(e.timeStamp);
+  const t = heardAt(perf);
   if (taps.length && t - taps[taps.length - 1] > 2) taps = [];
   taps.push(t);
   if (taps.length > 8) taps.shift();
@@ -509,6 +1012,7 @@ holdButton($('tap'), (e) => {
     if (bpm >= BPM_MIN && bpm <= BPM_MAX) {
       state.bpm = Math.round(bpm * 10) / 10;
       renderBpm();
+      applyFxParams();
       saveState();
     }
   }
@@ -517,7 +1021,9 @@ holdButton($('tap'), (e) => {
   let sum = 0;
   taps.forEach((tt, k) => { sum += tt - (k - n) * s; });
   anchor = sum / taps.length;
-});
+  resetTrans();
+}
+holdButton($('tap'), (e) => doTap(e.timeStamp));
 
 let nudgeDir = 0;
 function nudge(el, dir) {
@@ -526,19 +1032,22 @@ function nudge(el, dir) {
 nudge($('nudgeFwd'), 1);
 nudge($('nudgeBack'), -1);
 
-// With AUTO or LINK on, nudging also calibrates their phase (and is remembered).
+// With a sync source on, nudging also calibrates its phase (and is remembered).
 function shiftPhase(d) {
   anchor += d;
+  resetTrans();
   if (auto.on) state.autoOffset = clamp(state.autoOffset + d, -0.3, 0.3);
   if (linkLocked()) state.linkOffset = clamp(state.linkOffset + d, -0.3, 0.3);
+  if (clockLocked()) state.clockOffset = clamp(state.clockOffset + d, -0.3, 0.3);
 }
 
 function renderQuant() {
   const b = $('quant');
-  b.textContent = state.quantize ? 'ON' : 'OFF';
+  b.textContent = state.quantize ? 'QUANTIZE ON' : 'QUANTIZE OFF';
   b.classList.toggle('on', state.quantize);
 }
-holdButton($('quant'), () => { state.quantize = !state.quantize; renderQuant(); saveState(); });
+function toggleQuant() { state.quantize = !state.quantize; renderQuant(); saveState(); }
+holdButton($('quant'), toggleQuant);
 renderQuant();
 
 // ---------- AUTO BPM ----------
@@ -563,6 +1072,7 @@ let workletReady = null;
 async function startAuto(testSource) {
   if (auto.on) return;
   setLink(false);
+  setClock(false);
   setAutoText('…');
   try {
     if (!ctx.audioWorklet) throw new Error('AudioWorklet');
@@ -592,10 +1102,10 @@ async function startAuto(testSource) {
   } catch (err) {
     stopAuto();
     setAutoText('NO MIC');
-    setTimeout(renderAuto, 2000);
+    setTimeout(renderSync, 2000);
     return;
   }
-  renderAuto();
+  renderSync();
 }
 
 function stopAuto() {
@@ -605,7 +1115,7 @@ function stopAuto() {
   if (auto.stream) auto.stream.getTracks().forEach((t) => t.stop());
   Object.assign(auto, { on: false, locked: false, stream: null, nodes: [], level: 0 });
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* ignore */ }
-  renderAuto();
+  renderSync();
 }
 
 function isOwnSound(t) {
@@ -625,7 +1135,6 @@ function onFlux(d) {
     auto.t0 = d.t;
     auto.count = 0;
   }
-  while (ownHits.length && ownHits[0] < d.t - 2) ownHits.shift();
   for (let k = 0; k < d.flux.length; k++) {
     const t = d.t + k * d.hop;
     auto.flux[auto.count % auto.size] = isOwnSound(t) ? 0 : d.flux[k];
@@ -635,6 +1144,9 @@ function onFlux(d) {
 }
 
 function analyzeAuto() {
+  // Our own hits are only needed for masking the detector for a couple of seconds.
+  const old = ctx.currentTime - 3;
+  while (ownHits.length && ownHits[0] < old) ownHits.shift();
   if (!auto.on || !auto.hop || auto.count * auto.hop < AUTO_MIN_SECONDS) return;
   const hop = auto.hop;
   const n = Math.min(auto.count, auto.size);
@@ -666,12 +1178,10 @@ function analyzeAuto() {
     return s;
   };
   let bestLag = 0, bestScore = -Infinity;
-  const scores = [];
   for (let lag = lagMin; lag <= lagMax; lag++) {
     const bpm = 60 / (lag * hop);
     const prior = Math.exp(-0.5 * Math.pow(Math.log2(bpm / 124) / 0.6, 2));
     const s = (ac(lag) + 0.5 * ac(2 * lag) + 0.25 * ac(4 * lag)) * prior;
-    scores[lag] = s;
     if (s > bestScore) { bestScore = s; bestLag = lag; }
   }
   if (!(bestScore > 0)) return markSearching();
@@ -722,7 +1232,7 @@ function analyzeAuto() {
     auto.locked = true;
     setBpmExact(bpm);
     anchor = target;
-    renderAuto();
+    renderSync();
     return;
   }
   const diff = bpm - state.bpm;
@@ -754,139 +1264,586 @@ setInterval(analyzeAuto, 500);
 function markSearching() {
   if (!auto.locked) return;
   auto.locked = false;
-  renderAuto();
+  renderSync();
 }
 
 function setAutoText(t) { $('autoText').textContent = t; }
-function renderAuto() {
-  const b = $('auto');
-  b.classList.toggle('on', auto.on);
-  b.classList.toggle('searching', auto.on && !auto.locked);
-  b.classList.toggle('locked', auto.on && auto.locked);
-  setAutoText(auto.on ? (auto.locked ? 'LOCK' : 'AUTO') : 'AUTO');
-}
+let meterW = -1;
 function renderMeter() {
   const db = auto.on ? 10 * Math.log10(auto.level + 1e-12) : -100;
-  $('meter').style.width = clamp((db + 70) / 60, 0, 1) * 100 + '%';
+  const w = Math.round(clamp((db + 70) / 60, 0, 1) * 100);
+  if (w !== meterW) { meterW = w; $('meter').style.width = w + '%'; }
 }
 holdButton($('auto'), () => { if (auto.on) stopAuto(); else startAuto(); });
-renderAuto();
 
-// ---------- Traktor LINK ----------
-// The bridge on the Traktor Mac (bridge/xpad_bridge.py) joins Traktor's Ableton Link
-// session and sends tempo and beat position over a WebSocket. Clocks are matched with
-// ping/pong (the fastest round trip wins), then the grid follows Link's beat timeline,
-// bar included. Link beats are "heard" times, like our own anchor.
-const LINK_SAMPLES = 30;
-const LINK_SNAP = 0.03;              // phase errors above this jump, smaller ones glide
+// ---------- bridge (Mac) ----------
+// The bridge on the Mac (bridge/xpad_bridge.py) serves the app, joins Traktor's Ableton
+// Link session and forwards MIDI from USB gear (Pioneer DJM mixers, controllers). Clocks
+// are matched with ping/pong (the fastest round trip wins) so bridge timestamps can be
+// moved onto our own clock.
+const BRIDGE_SAMPLES = 60;           // 15 s of pings: enough to catch a fast round trip
+const PING_MS = 250;
+const SNAP = 0.03;                   // phase errors above this jump, smaller ones glide
 
-const link = {
-  on: false, ws: null, connected: false, peers: 0, locked: false,
-  sync: [], offset: null, pingTimer: 0, retryTimer: 0,
+const bridge = {
+  ws: null, connected: false, sync: [], offset: null, pingTimer: 0, retryTimer: 0,
+  ports: [], peers: 0, tempo: 0,
 };
-const bridgeServed = location.protocol === 'http:';
+const bridgeServed = location.protocol === 'http:' && !/^(localhost|127\.)/.test(location.hostname) || /[?&]bridge/.test(location.search);
 
-function linkLocked() { return link.on && link.locked; }
-
-function setLink(on) {
-  if (on === link.on) return;
-  link.on = on;
-  if (on) {
-    stopAuto();
-    linkConnect();
-  } else {
-    clearInterval(link.pingTimer);
-    clearTimeout(link.retryTimer);
-    if (link.ws) { link.ws.onclose = null; link.ws.close(); }
-    Object.assign(link, { ws: null, connected: false, locked: false, peers: 0 });
-  }
-  renderLink();
-}
-
-function linkConnect() {
-  if (!bridgeServed) { renderLink(); return; }
+function bridgeConnect() {
+  if (!bridgeServed) return;
   let ws;
-  try { ws = new WebSocket(`ws://${location.host}/ws`); } catch (e) { return linkRetry(); }
-  link.ws = ws;
+  try { ws = new WebSocket(`ws://${location.host}/ws`); } catch (e) { return bridgeRetry(); }
+  bridge.ws = ws;
   ws.onopen = () => {
-    Object.assign(link, { connected: true, sync: [], offset: null });
-    // A quick burst for a first clock estimate, then a ping every second.
-    for (let k = 0; k < 10; k++) setTimeout(linkPing, k * 40);
-    clearInterval(link.pingTimer);
-    link.pingTimer = setInterval(linkPing, 1000);
-    renderLink();
+    Object.assign(bridge, { connected: true, sync: [], offset: null });
+    // A quick burst for a first clock estimate, then a steady ping.
+    for (let k = 0; k < 10; k++) setTimeout(bridgePing, k * 40);
+    clearInterval(bridge.pingTimer);
+    bridge.pingTimer = setInterval(bridgePing, PING_MS);
+    renderSync();
   };
   ws.onmessage = (e) => {
     let m;
     try { m = JSON.parse(e.data); } catch (err) { return; }
     if (m.type === 'pong') onPong(m);
     else if (m.type === 'state') onLinkState(m);
+    else if (m.type === 'midi') onBridgeMidi(m);
+    else if (m.type === 'ports') { bridge.ports = Array.isArray(m.names) ? m.names.map(String) : []; renderMidiPorts(); }
   };
   ws.onclose = () => {
-    clearInterval(link.pingTimer);
-    Object.assign(link, { ws: null, connected: false, locked: false });
-    renderLink();
-    linkRetry();
+    clearInterval(bridge.pingTimer);
+    Object.assign(bridge, { ws: null, connected: false, ports: [], peers: 0 });
+    link.locked = false;
+    renderSync();
+    renderMidiPorts();
+    bridgeRetry();
   };
 }
 
-function linkRetry() {
-  clearTimeout(link.retryTimer);
-  if (link.on) link.retryTimer = setTimeout(linkConnect, 1000);
+function bridgeRetry() {
+  clearTimeout(bridge.retryTimer);
+  bridge.retryTimer = setTimeout(bridgeConnect, 1000);
 }
 
-function linkPing() {
-  if (link.ws && link.ws.readyState === 1) link.ws.send(JSON.stringify({ type: 'ping', c: performance.now() }));
+function bridgePing() {
+  if (bridge.ws && bridge.ws.readyState === 1) bridge.ws.send(JSON.stringify({ type: 'ping', c: performance.now() }));
 }
 
 function onPong(m) {
   const rtt = performance.now() - m.c;
-  link.sync.push({ rtt, offset: m.s - (m.c + rtt / 2) });
-  if (link.sync.length > LINK_SAMPLES) link.sync.shift();
-  link.offset = link.sync.reduce((a, b) => (b.rtt < a.rtt ? b : a)).offset;
+  bridge.sync.push({ rtt, offset: m.s - (m.c + rtt / 2) });
+  if (bridge.sync.length > BRIDGE_SAMPLES) bridge.sync.shift();
+  bridge.offset = bridge.sync.reduce((a, b) => (b.rtt < a.rtt ? b : a)).offset;
 }
 
-function onLinkState(m) {
-  if (!link.on) return;
-  link.peers = m.peers;
-  const wasLocked = link.locked;
-  link.locked = m.peers > 0 && link.offset != null;
-  if (link.locked !== wasLocked) renderLink();
-  if (!link.locked) return;
-
-  if (Math.abs(m.tempo - state.bpm) > 1e-4) setBpmExact(m.tempo);
-  const perf = m.t - link.offset;
-  const target = heardAt(perf) - m.beat * spb() + state.linkOffset;
+// Moves the beat grid onto an outside beat timeline, keeping the bar.
+function followTimeline(perf, beat, offset, snap) {
+  // Not heardAt(perf): a message held up by wifi can be older than heardAt's window.
+  const target = heardNow() - (performance.now() - perf) / 1000 - beat * spb() + offset;
   const bar = 4 * spb();
   let err = (((target - anchor) % bar) + bar) % bar;
   if (err > bar / 2) err -= bar;
-  anchor += !wasLocked || Math.abs(err) > LINK_SNAP ? err : 0.25 * err;
+  const d = snap || Math.abs(err) > SNAP ? err : 0.25 * err;
+  anchor += d;
+  if (Math.abs(d) > 0.002) resetTrans();
 }
 
-function renderLink() {
-  const b = $('link');
-  b.classList.toggle('on', link.on);
-  b.classList.toggle('searching', link.on && !link.locked);
-  b.classList.toggle('locked', linkLocked());
-  let info = 'OFF';
-  if (link.on) {
-    if (!bridgeServed) info = 'ABRE EL PUENTE';
-    else if (!link.connected) info = 'SIN PUENTE';
-    else if (!link.peers) info = 'SIN TRAKTOR';
-    else info = 'SYNC';
+// ---------- Traktor LINK ----------
+const link = { on: false, locked: false };
+function linkLocked() { return link.on && link.locked; }
+
+function setLink(on) {
+  if (on === link.on) return;
+  link.on = on;
+  link.locked = false;
+  if (on) { stopAuto(); setClock(false); }
+  renderSync();
+}
+
+function onLinkState(m) {
+  bridge.peers = m.peers;
+  bridge.tempo = m.tempo;
+  if (!link.on) return;
+  const wasLocked = link.locked;
+  link.locked = m.peers > 0 && bridge.offset != null;
+  if (link.locked !== wasLocked) renderSync();
+  if (!link.locked) return;
+  if (Math.abs(m.tempo - state.bpm) > 1e-4) setBpmExact(m.tempo);
+  followTimeline(m.t - bridge.offset, m.beat, state.linkOffset, !wasLocked);
+}
+
+holdButton($('link'), () => {
+  if (!bridgeServed) {
+    // LINK needs the copy of the app served by the bridge: go there.
+    toast('Abriendo el puente del Mac…');
+    location.href = state.bridgeUrl;
+    return;
   }
-  $('linkInfo').textContent = info;
-  $('tap').classList.toggle('disabled', linkLocked());
+  setLink(!link.on);
+});
+
+// ---------- calibration click ----------
+// A click on every beat of our grid (higher on the bar's first beat), straight to the
+// output, to line the grid up by ear against the DJ software with NUDGE.
+const metro = { on: false, next: -1 };
+function metroClick(t, accent) {
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.frequency.value = accent ? 1760 : 1320;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.5, t + 0.001);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
+  osc.connect(g).connect(limiter);
+  osc.start(t);
+  osc.stop(t + 0.04);
+  osc.onended = () => g.disconnect();
+}
+setInterval(() => {
+  if (!metro.on || ctx.state !== 'running') return;
+  const s = spb(), now = ctx.currentTime;
+  let t = gridNext(s, Math.max(now, metro.next + s * 0.5));
+  for (; t < now + 0.12; t += s) {
+    const beat = Math.round((t - anchor) / s);
+    metroClick(t, ((beat % 4) + 4) % 4 === 0);
+    metro.next = t;
+  }
+}, 25);
+
+// ---------- MIDI ----------
+// Comes from Web MIDI where the browser has it (Chrome, Edge) or from the bridge, which
+// reads every USB MIDI device on the Mac. MIDI clock (24 ticks per beat) can drive the
+// tempo: Pioneer DJM mixers send it from their beat counter when MIDI START is on.
+const midi = { web: [], lastSeen: 0, learn: null, learnEl: null };
+const clock = { on: false, ticks: [], n: 0, started: false, running: false, lastSeen: 0, tempo: 0 };
+
+function clockLocked() {
+  return clock.on && clock.tempo > 0 && performance.now() - clock.lastSeen < 600;
 }
 
-holdButton($('link'), () => setLink(!link.on));
-// Opened from the bridge: follow Traktor straight away.
-if (bridgeServed) setLink(true);
-renderLink();
+function setClock(on) {
+  if (on === clock.on) return;
+  clock.on = on;
+  if (on) { stopAuto(); setLink(false); }
+  renderSync();
+}
+holdButton($('clock'), () => setClock(!clock.on));
+
+function onBridgeMidi(m) {
+  if (!Array.isArray(m.d) || bridge.offset == null) return;
+  handleMidi(m.d, m.t - bridge.offset);
+}
+
+function onClockTick(perf) {
+  clock.lastSeen = performance.now();
+  clock.n++;
+  clock.ticks.push({ n: clock.n, t: perf });
+  if (clock.ticks.length > 96) clock.ticks.shift();
+  if (clock.n % 6) return;  // re-fit every quarter beat
+
+  // Tempo: straight-line fit of tick time against tick number (4 beats).
+  const k = clock.ticks.length;
+  if (k < 12) return;
+  let sn = 0, st = 0, snn = 0, snt = 0;
+  for (const p of clock.ticks) { sn += p.n; st += p.t; snn += p.n * p.n; snt += p.n * p.t; }
+  const slope = (k * snt - sn * st) / (k * snn - sn * sn);   // ms per tick
+  if (!(slope > 0)) return;
+  const bpm = 60000 / (24 * slope);
+  if (bpm < 40 || bpm > 300) return;
+  const was = clockLocked();
+  clock.tempo = bpm;
+  if (!clock.on) return;
+  if (!was) renderSync();
+  const bpmR = Math.round(clamp(bpm, BPM_MIN, BPM_MAX) * 100) / 100;
+  if (Math.abs(bpmR - state.bpm) > 0.04) setBpmExact(bpmR);
+  // With a START seen, tick 0 is the downbeat: follow the phase too.
+  if (clock.started) {
+    const last = clock.ticks[k - 1];
+    followTimeline(last.t, last.n / 24, state.clockOffset, !was);
+  }
+}
+
+function handleMidi(d, perf) {
+  const s = d[0];
+  if (s === 0xF8) return onClockTick(perf);
+  if (s === 0xFA) { clock.n = -1; clock.ticks = []; clock.started = true; clock.running = true; return; }
+  if (s === 0xFB) { clock.running = true; return; }
+  if (s === 0xFC) { clock.running = false; return; }
+  if (s >= 0xF0 || d.length < 2) return;
+  const type = s & 0xF0, ch = s & 0x0F, d1 = d[1], d2 = d.length > 2 ? d[2] : 0;
+  midi.lastSeen = performance.now();
+  let key, value, cont = false;
+  if (type === 0x90 || type === 0x80) {
+    key = `n${ch}.${d1}`;
+    value = type === 0x90 && d2 > 0 ? 1 : 0;
+  } else if (type === 0xB0) {
+    key = `c${ch}.${d1}`;
+    value = d2 / 127;
+    cont = true;
+  } else {
+    return;
+  }
+  if (midi.learn) {
+    if (value > 0) learnAssign(key);
+    return;
+  }
+  const target = state.midiMap[key] || state.midiMap[key.replace(/^([nc])\d+/, '$1*')];
+  if (target) midiAction(target, key, value, cont);
+}
+
+// value: 0..1. Buttons count as pressed above half way, so CC buttons work too.
+const midiPressed = new Map();
+function midiAction(target, key, value, cont) {
+  const t = MIDI_TARGETS.find((x) => x.id === target);
+  if (!t) return;
+  if (t.cont) {
+    if (target === 'filter') { state.filter = Math.abs(value * 2 - 1) < 0.04 ? 0 : value * 2 - 1; applyFilter(); renderFilter(); }
+    else if (target === 'fxX') { state.fx.x = value; applyFxParams(); applyFx(); }
+    else if (target === 'fxY') { state.fx.y = value; applyFx(); }
+    else if (target === 'volume') { state.volume = value; applyVolume(); renderVolume(); }
+    saveState();
+    return;
+  }
+  const down = value >= 0.5;
+  const was = midiPressed.get(key) || false;
+  if (down === was && cont) return;
+  midiPressed.set(key, down);
+  const id = 'midi:' + key;
+  let m;
+  if ((m = /^pad(\d)$/.exec(target))) { if (down) padDown(id, +m[1]); else release(id); }
+  else if ((m = /^roll(\d)$/.exec(target))) { if (down) cellDown(id, +m[1]); else release(id); }
+  else if (target === 'fx') { fx.midi = down; resetTrans(); applyFx(); }
+  else if (!down) return;
+  else if ((m = /^bank(\d)$/.exec(target))) setBank(+m[1]);
+  else if (target === 'bankNext') setBank((state.bank + 1) % BANKS.length);
+  else if (target === 'tap') doTap(performance.now());
+  else if (target === 'fxHold') toggleHold();
+  else if (target === 'fxNext') setFxType(FX_TYPES[(FX_TYPES.findIndex((x) => x.id === state.fx.type) + 1) % FX_TYPES.length].id);
+  else if (target === 'quant') toggleQuant();
+}
+
+function startWebMidi() {
+  if (!navigator.requestMIDIAccess || midi.access) return;
+  midi.access = true;
+  navigator.requestMIDIAccess({ sysex: false }).then((acc) => {
+    const hook = () => {
+      midi.web = [];
+      acc.inputs.forEach((inp) => {
+        midi.web.push(inp.name);
+        inp.onmidimessage = (e) => handleMidi(e.data, e.timeStamp);
+      });
+      renderMidiPorts();
+    };
+    hook();
+    acc.onstatechange = hook;
+  }).catch(() => { midi.access = false; });
+}
+
+// ---------- keyboard (Mac / iPad with keyboard) ----------
+const KEYS = {
+  Digit1: 'pad0', Digit2: 'pad1', Digit3: 'pad2', Digit4: 'pad3',
+  KeyQ: 'roll0', KeyW: 'roll1', KeyE: 'roll2', KeyR: 'roll3', KeyT: 'roll4',
+  Space: 'tap', KeyF: 'fx', KeyB: 'bankNext',
+};
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || e.metaKey || e.ctrlKey || !KEYS[e.code] || !$('sheet').classList.contains('hidden')) return;
+  e.preventDefault();
+  midiAction(KEYS[e.code], 'key.' + e.code, 1, false);
+});
+window.addEventListener('keyup', (e) => {
+  if (!KEYS[e.code]) return;
+  midiAction(KEYS[e.code], 'key.' + e.code, 0, false);
+});
+
+// ---------- sync status ----------
+function renderSync() {
+  const set = (id, on, searching, locked) => {
+    const b = $(id);
+    b.classList.toggle('on', on);
+    b.classList.toggle('searching', on && searching);
+    b.classList.toggle('locked', on && locked);
+  };
+  set('auto', auto.on, !auto.locked, auto.locked);
+  set('link', link.on, !link.locked, link.locked);
+  set('clock', clock.on, !clockLocked(), clockLocked());
+  setAutoText(auto.on ? (auto.locked ? 'LOCK' : 'AUTO') : 'AUTO');
+
+  let info = 'MANUAL', src = 'MANUAL';
+  if (auto.on) { info = auto.locked ? 'MICRO · LOCK' : 'ESCUCHANDO…'; src = 'AUTO'; }
+  else if (link.on) {
+    src = 'LINK';
+    if (!bridge.connected) info = 'SIN PUENTE';
+    else if (!bridge.peers) info = 'SIN TRAKTOR / RB';
+    else info = 'LINK · SYNC';
+  } else if (clock.on) {
+    src = 'MIDI';
+    if (clockLocked()) info = clock.started ? 'CLOCK · SYNC' : 'CLOCK · SOLO BPM';
+    else if (!bridge.connected && !midi.web.length) info = 'SIN MIDI';
+    else info = 'ESPERANDO CLOCK';
+  }
+  $('syncInfo').textContent = info;
+  $('bpmSrc').textContent = src;
+  $('tap').classList.toggle('disabled', extLocked());
+}
+let syncKey = '';
+setInterval(() => {
+  // Clock or bridge state can change without an event (a mixer stops sending).
+  const k = [clockLocked(), bridge.connected, bridge.peers > 0, midi.web.length].join();
+  if (k !== syncKey) { syncKey = k; renderSync(); }
+}, 250);
+
+// ---------- recording ----------
+const rec = { mr: null, chunks: [], dest: null, start: 0, timer: 0, blob: null, ext: 'm4a' };
+
+function toggleRec() {
+  if (rec.mr) { rec.mr.stop(); return; }
+  if (!window.MediaRecorder || !ctx.createMediaStreamDestination) {
+    toast('Este navegador no permite grabar.');
+    return;
+  }
+  rec.dest = rec.dest || ctx.createMediaStreamDestination();
+  limiter.connect(rec.dest);
+  const types = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
+  const mime = types.find((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+  try {
+    rec.mr = new MediaRecorder(rec.dest.stream, mime ? { mimeType: mime, audioBitsPerSecond: 256000 } : undefined);
+  } catch (e) {
+    limiter.disconnect(rec.dest);
+    toast('No se pudo empezar a grabar.');
+    return;
+  }
+  rec.ext = /mp4/.test(rec.mr.mimeType || mime) ? 'm4a' : 'webm';
+  rec.chunks = [];
+  rec.mr.ondataavailable = (e) => { if (e.data && e.data.size) rec.chunks.push(e.data); };
+  rec.mr.onstop = () => {
+    try { limiter.disconnect(rec.dest); } catch (e) { /* ignore */ }
+    clearInterval(rec.timer);
+    rec.blob = new Blob(rec.chunks, { type: rec.mr.mimeType || mime || 'audio/mp4' });
+    rec.mr = null;
+    renderRec();
+    const secs = Math.round((performance.now() - rec.start) / 1000);
+    toast(`Grabación lista (${fmtTime(secs)}).`, 'GUARDAR', saveRec, 0);
+  };
+  rec.mr.start(1000);
+  rec.start = performance.now();
+  rec.timer = setInterval(renderRec, 500);
+  renderRec();
+}
+
+function fmtTime(s) { return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+
+function renderRec() {
+  const on = !!rec.mr;
+  $('rec').classList.toggle('on', on);
+  $('recText').textContent = on ? fmtTime(Math.floor((performance.now() - rec.start) / 1000)) : 'REC';
+}
+
+async function saveRec() {
+  if (!rec.blob) return;
+  const d = new Date();
+  const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') +
+    '-' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
+  const file = new File([rec.blob], `rollpad-${stamp}.${rec.ext}`, { type: rec.blob.type });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+holdButton($('rec'), toggleRec);
+
+// ---------- toast ----------
+let toastTimer = 0;
+function toast(text, action, fn, ms = 3500) {
+  $('toastText').textContent = text;
+  const b = $('toastBtn');
+  b.hidden = !action;
+  b.textContent = action || '';
+  b.onclick = action ? () => { hideToast(); fn(); } : null;
+  $('toast').classList.remove('hidden');
+  clearTimeout(toastTimer);
+  if (ms) toastTimer = setTimeout(hideToast, ms);
+}
+function hideToast() { $('toast').classList.add('hidden'); }
+$('toast').addEventListener('pointerdown', (e) => { if (e.target === $('toast')) hideToast(); });
+
+// ---------- settings sheet ----------
+function openSheet() {
+  releaseAll();
+  renderSheet();
+  $('sheet').classList.remove('hidden');
+  startWebMidi();
+}
+function closeSheet() {
+  cancelLearn();
+  $('sheet').classList.add('hidden');
+}
+$('settingsBtn').addEventListener('click', openSheet);
+$('sheetClose').addEventListener('click', closeSheet);
+$('sheet').addEventListener('pointerdown', (e) => { if (e.target === $('sheet')) closeSheet(); });
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+let fileTarget = -1;
+$('fileInput').addEventListener('change', async () => {
+  const f = $('fileInput').files[0];
+  $('fileInput').value = '';
+  if (!f || fileTarget < 0) return;
+  try {
+    await setCustomSample(fileTarget, f);
+    toast(`Cargado en ${'ABCD'[Math.floor(fileTarget / NPADS)]}${fileTarget % NPADS + 1}: ${f.name}`);
+  } catch (e) {
+    toast('No se pudo cargar: ' + (e && e.message ? e.message : 'formato no compatible'));
+  }
+  renderBank();
+  renderSheet();
+});
+
+function renderSheet() {
+  const body = $('sheetBody');
+  body.textContent = '';
+
+  // Sounds
+  const s1 = el('section', 'sec');
+  s1.append(el('h3', null, 'Sonidos'), el('p', 'hint', 'Cambia el sonido de cualquier pad por uno tuyo (WAV, MP3, M4A, AIFF; hasta 30 s). Se guarda en este dispositivo.'));
+  BANKS.forEach((b, bk) => {
+    const grid = el('div', 'snd-grid');
+    grid.style.setProperty('--c', b.color);
+    grid.append(el('div', 'snd-bank', 'ABCD'[bk] + ' · ' + b.label));
+    for (let p = 0; p < NPADS; p++) {
+      const i = bk * NPADS + p;
+      const row = el('div', 'snd');
+      row.append(el('span', 'snd-name', `${p + 1}  ${soundName(i)}`));
+      const load = el('button', 'chip', 'CARGAR…');
+      load.onclick = () => { fileTarget = i; $('fileInput').click(); };
+      row.append(load);
+      if (state.sounds[i].custom) {
+        const reset = el('button', 'chip ghost', 'ORIGINAL');
+        reset.onclick = async () => { await resetSample(i); renderBank(); renderSheet(); };
+        row.append(reset);
+      }
+      grid.append(row);
+    }
+    s1.append(grid);
+  });
+  body.append(s1);
+
+  // MIDI
+  const s2 = el('section', 'sec');
+  s2.append(el('h3', null, 'MIDI'));
+  s2.append(el('p', 'hint', 'Conecta tu mesa Pioneer (DJM) o un controlador por USB al Mac del puente y abre la app desde el puente. En Chrome o Edge también funciona conectado directamente. Para sincronizar el tempo con una DJM: activa MIDI en la mesa, pulsa START y toca MIDI en SYNC.'));
+  s2.append(el('div', 'ports', ''));
+  const list = el('div', 'map');
+  MIDI_TARGETS.forEach((t) => {
+    const row = el('div', 'map-row');
+    row.append(el('span', 'map-name', t.name));
+    const keys = Object.keys(state.midiMap).filter((k) => state.midiMap[k] === t.id);
+    row.append(el('span', 'map-key', keys.length ? keys.map(fmtKey).join(', ') : '—'));
+    const learn = el('button', 'chip', 'APRENDER');
+    learn.onclick = () => startLearn(t.id, learn);
+    row.append(learn);
+    list.append(row);
+  });
+  s2.append(list);
+  const resetMap = el('button', 'chip ghost', 'RESTAURAR MAPEO');
+  resetMap.onclick = () => { state.midiMap = { ...DEFAULT_MAP }; saveState(); renderSheet(); };
+  s2.append(resetMap);
+  body.append(s2);
+
+  // Calibration
+  const s3 = el('section', 'sec');
+  s3.append(el('h3', null, 'Calibración'));
+  const ms = (v) => (v >= 0 ? '+' : '') + Math.round(v * 1000) + ' ms';
+  s3.append(el('p', 'hint', `Ajustes de fase guardados con NUDGE · AUTO ${ms(state.autoOffset)} · LINK ${ms(state.linkOffset)} · MIDI ${ms(state.clockOffset)}`));
+  s3.append(el('p', 'hint', 'Para calibrar LINK: enciende el clic, escúchalo en el cue junto al tema de Traktor o Rekordbox y mueve NUDGE hasta que el clic caiga encima del bombo.'));
+  const clickBtn = el('button', 'chip' + (metro.on ? ' on' : ''), metro.on ? 'CLIC EN CADA BEAT: ON' : 'CLIC EN CADA BEAT: OFF');
+  clickBtn.onclick = () => { metro.on = !metro.on; metro.next = -1; renderSheet(); };
+  const resetCal = el('button', 'chip ghost', 'PONER A CERO');
+  resetCal.onclick = () => { state.autoOffset = state.linkOffset = state.clockOffset = 0; saveState(); renderSheet(); };
+  s3.append(clickBtn, resetCal);
+  body.append(s3);
+
+  // Bridge
+  const sb = el('section', 'sec');
+  sb.append(el('h3', null, 'Puente (Mac)'));
+  sb.append(el('p', 'hint', bridgeServed
+    ? `Abierta desde el puente · ${bridge.connected ? 'conectada' : 'sin conexión'}`
+    : `LINK abre ${state.bridgeUrl}`));
+  const editUrl = el('button', 'chip ghost', 'CAMBIAR DIRECCIÓN');
+  editUrl.onclick = () => {
+    const v = prompt('Dirección del puente (la que muestra la ventana del Mac)', state.bridgeUrl);
+    if (v == null) return;
+    const url = v.trim().replace(/^(?!http:\/\/)/, 'http://').replace(/\/?$/, '/');
+    if (!/^http:\/\/[^\s/]+\/$/.test(url)) { toast('Dirección no válida'); return; }
+    state.bridgeUrl = url;
+    saveState();
+    renderSheet();
+  };
+  sb.append(editUrl);
+  body.append(sb);
+
+  // Keyboard + about
+  const s4 = el('section', 'sec');
+  s4.append(el('h3', null, 'Teclado'));
+  s4.append(el('p', 'hint', '1–4 pads · Q W E R T roll 1/1…1/16 · ESPACIO tap · F efecto · B banco siguiente'));
+  s4.append(el('p', 'hint dim', `ROLLPAD ${VERSION}`));
+  body.append(s4);
+
+  renderMidiPorts();
+}
+
+function fmtKey(k) {
+  const m = /^([nc])([0-9*]+)\.(\d+)$/.exec(k);
+  if (!m) return k;
+  const ch = m[2] === '*' ? '' : ' ch' + (+m[2] + 1);
+  return (m[1] === 'n' ? 'Nota ' : 'CC ') + m[3] + ch;
+}
+
+function renderMidiPorts() {
+  const box = document.querySelector('#sheetBody .ports');
+  if (!box) return;
+  const names = [...bridge.ports.map((n) => n + ' (puente)'), ...midi.web];
+  box.textContent = names.length ? 'Dispositivos: ' + names.join(' · ') : (bridge.connected ? 'El puente no ve ningún dispositivo MIDI.' : 'Ningún dispositivo MIDI conectado.');
+}
+
+function startLearn(id, btn) {
+  cancelLearn();
+  midi.learn = id;
+  midi.learnEl = btn;
+  btn.textContent = 'MUEVE UN CONTROL…';
+  btn.classList.add('learning');
+}
+function cancelLearn() {
+  if (midi.learnEl) { midi.learnEl.textContent = 'APRENDER'; midi.learnEl.classList.remove('learning'); }
+  midi.learn = null;
+  midi.learnEl = null;
+}
+function learnAssign(key) {
+  const id = midi.learn;
+  for (const k of Object.keys(state.midiMap)) if (state.midiMap[k] === id) delete state.midiMap[k];
+  delete state.midiMap[key];
+  delete state.midiMap[key.replace(/^([nc])\d+/, '$1*')];
+  state.midiMap[key] = id;
+  saveState();
+  cancelLearn();
+  renderSheet();
+}
 
 // ---------- display loop ----------
 const beatEls = [...$('beats').children];
-let lastFrame = performance.now();
+const tapEl = $('tap');
+let lastFrame = performance.now(), lastBeat = -1, lastTapOn = false;
 function frame(now) {
   const dt = (now - lastFrame) / 1000;
   lastFrame = now;
@@ -896,17 +1853,16 @@ function frame(now) {
   const h = heardNow();
   const pos = (h - anchor) / spb();
   const beat = ((Math.floor(pos) % 4) + 4) % 4;
-  const frac = pos - Math.floor(pos);
-  beatEls.forEach((el, k) => el.classList.toggle('on', k === beat));
-  $('tap').classList.toggle('beat', frac < 0.15);
+  const tapOn = pos - Math.floor(pos) < 0.15;
+  if (beat !== lastBeat) { lastBeat = beat; beatEls.forEach((e, k) => e.classList.toggle('on', k === beat)); }
+  if (tapOn !== lastTapOn) { lastTapOn = tapOn; tapEl.classList.toggle('beat', tapOn); }
 
+  // Pad flashes run on the compositor (no layout), timed to when the hit is heard.
   for (let k = flashQueue.length - 1; k >= 0; k--) {
     if (flashQueue[k].time > h) continue;
-    const el = padEls[flashQueue[k].pad];
+    const g = padGlows[flashQueue[k].pad];
     flashQueue.splice(k, 1);
-    el.classList.remove('flash');
-    void el.offsetWidth;
-    el.classList.add('flash');
+    if (g.animate) g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 170, easing: 'ease-out' });
   }
   requestAnimationFrame(frame);
 }
@@ -951,6 +1907,7 @@ async function powerOn() {
   if (ctx.state === 'running') {
     if (!anchor) anchor = heardNow();
     power.classList.add('hidden');
+    geo = null;
     requestWakeLock();
   }
 }
@@ -962,9 +1919,10 @@ function showPower(msg) {
   power.classList.remove('hidden');
 }
 
+let loaded = false;
 // iOS may interrupt the context briefly (e.g. when the mic starts): try to resume first.
 ctx.onstatechange = () => {
-  if (ctx.state === 'running' || document.visibilityState !== 'visible' || buffers.length !== PADS.length) return;
+  if (ctx.state === 'running' || document.visibilityState !== 'visible' || !loaded) return;
   setTimeout(() => {
     ctx.resume().catch(() => {}).finally(() => {
       if (ctx.state !== 'running') showPower('Audio en pausa. Toca para reanudar.');
@@ -980,7 +1938,9 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 powerBtn.disabled = true;
-loadSamples().then(() => {
+Promise.all([loadDefaults(), loadCustom()]).then(() => {
+  loaded = true;
+  renderBank();
   powerBtn.disabled = false;
   powerMsg.textContent = 'Toca ON para encender el audio';
 }).catch((err) => {
@@ -990,4 +1950,14 @@ loadSamples().then(() => {
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+// Opened from the bridge: connect, and follow Traktor straight away.
+if (bridgeServed) { bridgeConnect(); setLink(true); }
+// Web MIDI asks for permission in some browsers, so only start it where it is cheap.
+if (navigator.requestMIDIAccess && navigator.permissions) {
+  navigator.permissions.query({ name: 'midi' }).then((p) => { if (p.state === 'granted') startWebMidi(); }).catch(() => {});
+}
+renderBank();
+applyFxParams();
+applyFx();
+renderSync();
 recompute();
