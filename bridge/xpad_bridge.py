@@ -38,6 +38,7 @@ LINK_MAGIC = b"_asdp_v"
 LINK_SEEN_S = 2.0       # another peer announced itself this recently: join
 LINK_ALONE_S = 6.0      # alone in Link this long: leave
 LINK_COOLDOWN_S = 3.0   # ignore our own last announcements after leaving
+NET_CHECK_S = 2.0       # how often to look for network changes
 
 
 def now_ms():
@@ -51,6 +52,8 @@ class LinkWatcher:
 
     def __init__(self):
         self.last_seen = 0.0
+        self.sock = None
+        self.joined = set()
 
     def seen_since(self, t):
         return self.last_seen >= t
@@ -66,13 +69,23 @@ class LinkWatcher:
             print(f"  Link: no se puede escuchar la red ({e}); el puente entra en Link directamente.")
             self.last_seen = float("inf")
             return
+        self.sock = sock
+        self.refresh(local_ipv4s())
+        threading.Thread(target=self._run, args=(sock,), daemon=True).start()
+
+    def refresh(self, ips):
+        # Listen on interfaces that appeared since (wifi back, VPN off).
+        if self.sock is None:
+            return
         group = socket.inet_aton(LINK_GROUP)
-        for ip in local_ipv4s():
+        for ip in ips:
+            if ip in self.joined:
+                continue
             try:
-                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, group + socket.inet_aton(ip))
+                self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, group + socket.inet_aton(ip))
+                self.joined.add(ip)
             except OSError:
                 pass
-        threading.Thread(target=self._run, args=(sock,), daemon=True).start()
 
     def _run(self, sock):
         while True:
@@ -177,6 +190,8 @@ class Bridge:
         self.ports = []
         self.link_alone_since = 0.0
         self.link_cooldown = 0.0
+        self.net = frozenset(local_ipv4s())
+        self.net_check = 0.0
 
     def snapshot(self):
         link = self.link
@@ -205,6 +220,19 @@ class Bridge:
 
     def manage_link(self):
         link, now = self.link, time.monotonic()
+        if now >= self.net_check:
+            self.net_check = now + NET_CHECK_S
+            net = frozenset(local_ipv4s())
+            if net != self.net:
+                self.net = net
+                self.watcher.refresh(net)
+                if link.enabled:
+                    # After a network change (VPN on/off, other wifi) Link can stay in a
+                    # session split off from Traktor's, a fraction of a beat away. Leave
+                    # and join again so we land in the DJ software's session.
+                    link.enabled = False
+                    self.link_cooldown = now + LINK_COOLDOWN_S
+                    print("  Red cambiada: reconectando con Traktor/Rekordbox…")
         if not link.enabled:
             if self.watcher.seen_since(now - LINK_SEEN_S) and now >= self.link_cooldown:
                 link.enabled = True

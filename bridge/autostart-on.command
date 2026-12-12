@@ -62,7 +62,17 @@ PL
 # Stop a bridge opened by hand so the port is free.
 pkill -f " xpad_bridge.py" 2>/dev/null
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null
-launchctl bootstrap "gui/$(id -u)" "$PLIST" || { echo "No se pudo registrar el arranque automático."; read -r -p "Enter"; exit 1; }
+# bootout returns before the old bridge has fully stopped: wait, then retry bootstrap.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
+  sleep 0.5
+done
+ok=""
+for _ in 1 2 3; do
+  if launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null; then ok=1; break; fi
+  sleep 1
+done
+[ -n "$ok" ] || { echo "No se pudo registrar el arranque automático."; read -r -p "Enter"; exit 1; }
 
 sleep 3
 echo
