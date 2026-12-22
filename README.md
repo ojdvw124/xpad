@@ -14,6 +14,11 @@ Salida: minijack del iPad → cable minijack‑RCA → entrada LINE de un canal 
 - **Teclado** (Mac o iPad con teclado): 1–4 pads · Q W E R T roll · ESPACIO tap · F efecto · B banco.
 - Interfaz nueva con panel de efectos y pad XY, y un motor más estable: el reloj de los rolls corre en un hilo aparte y los destellos de los pads no fuerzan repintados.
 
+## Novedades de la 2.1
+- **Copia de seguridad** (AJUSTES): guarda tus sonidos, ajustes y mapeo MIDI en un archivo y restáuralos en otro iPad, o pásalos de la app de GitHub a la del puente.
+- **Si se corta la wifi** con el puente, la app lo nota en unos 3 segundos: avisa, te devuelve TAP y −/+, y se vuelve a enganchar sola.
+- **Tus sonidos no se olvidan** si el iPad falla una vez al leerlos al abrir la app.
+
 ## Efectos
 - Elige el efecto y el tiempo (1/4 … 4 beats) y **toca el pad XY**: suena mientras lo tocas. Arriba y abajo cambia la cantidad de efecto (WET); izquierda y derecha cambia el parámetro de cada efecto (FEEDBACK, SIZE, DEPTH, GATE, BITS o RESO).
 - **HOLD** deja el efecto puesto sin tocar el pad XY.
@@ -72,7 +77,7 @@ La app sigue el reloj de Traktor por **Ableton Link**: BPM, beat y compás. Nece
 
 **Cosas a saber**
 - Abierta desde el puente, la app no tiene modo sin conexión ni AUTO BPM por micro (Safari solo los permite en webs HTTPS). Tampoco puede impedir que se apague la pantalla: pon Ajustes → Pantalla y brillo → Bloqueo automático → **Nunca**.
-- Los sonidos cargados con CARGAR… se guardan por dirección: los de la app de GitHub Pages no aparecen en la del puente, y al revés.
+- Los sonidos cargados con CARGAR… se guardan por dirección: los de la app de GitHub Pages no aparecen en la del puente, y al revés. Para pasarlos: AJUSTES → Copia de seguridad.
 - La wifi del local puede bloquear la conexión entre aparatos. Si sale SIN PUENTE estando todo encendido, usa un router de viaje propio o el punto de acceso de un móvil para los dos.
 
 ## Mesas Pioneer y MIDI por USB

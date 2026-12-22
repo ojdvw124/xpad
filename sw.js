@@ -1,5 +1,5 @@
 // Bump CACHE when any file changes so the iPad picks up the new version.
-const CACHE = 'rollpad-v1';
+const CACHE = 'rollpad-v2';
 const ASSETS = [
   './',
   'index.html',

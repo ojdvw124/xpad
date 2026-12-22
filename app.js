@@ -1,7 +1,7 @@
 'use strict';
 
 // ---------- config ----------
-const VERSION = '2.0';
+const VERSION = '2.1';
 const BANKS = [
   { label: 'DRUMS', color: '#4fd0ff', sounds: [
     { name: 'KICK', file: 'samples/kick.wav' },
@@ -108,47 +108,53 @@ loadState();
 
 function loadState() {
   try {
-    const s = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (!s) return;
-    if (typeof s.bpm === 'number') state.bpm = clamp(s.bpm, BPM_MIN, BPM_MAX);
-    if (typeof s.volume === 'number') state.volume = clamp(s.volume, 0, 1);
-    if (typeof s.quantize === 'boolean') state.quantize = s.quantize;
-    ['autoOffset', 'linkOffset', 'clockOffset'].forEach((k) => {
-      if (typeof s[k] === 'number') state[k] = clamp(s[k], -0.3, 0.3);
-    });
-    if (typeof s.bridgeUrl === 'string' && /^http:\/\/[^\s/]+\/?$/.test(s.bridgeUrl)) state.bridgeUrl = s.bridgeUrl;
-    if (Number.isInteger(s.bank)) state.bank = clamp(s.bank, 0, BANKS.length - 1);
-    // 1.x saved four pads as `pads`; they are the first bank now.
-    const list = Array.isArray(s.sounds) ? s.sounds : Array.isArray(s.pads) ? s.pads : [];
-    list.forEach((p, i) => {
-      if (!state.sounds[i] || !p) return;
-      if (typeof p.pitch === 'number') state.sounds[i].pitch = clamp(p.pitch, -12, 12);
-      if (typeof p.decay === 'number') state.sounds[i].decay = clamp(p.decay, 0, 1);
-      if (typeof p.custom === 'string') state.sounds[i].custom = p.custom.slice(0, 80);
-    });
-    if (typeof s.filter === 'number') state.filter = clamp(s.filter, -1, 1);
-    if (s.fx && typeof s.fx === 'object') {
-      if (FX_TYPES.some((t) => t.id === s.fx.type)) state.fx.type = s.fx.type;
-      if (Number.isInteger(s.fx.beat)) state.fx.beat = clamp(s.fx.beat, 0, FX_BEATS.length - 1);
-      if (typeof s.fx.x === 'number') state.fx.x = clamp(s.fx.x, 0, 1);
-      if (typeof s.fx.y === 'number') state.fx.y = clamp(s.fx.y, 0, 1);
-    }
-    if (s.midiMap && typeof s.midiMap === 'object') {
-      const ids = new Set(MIDI_TARGETS.map((t) => t.id));
-      state.midiMap = {};
-      for (const [k, v] of Object.entries(s.midiMap)) {
-        if (/^[nc][0-9*]{1,2}\.\d{1,3}$/.test(k) && ids.has(v)) state.midiMap[k] = v;
-      }
-    }
+    applyState(JSON.parse(localStorage.getItem(STORE_KEY)));
   } catch (e) { /* storage unavailable */ }
+}
+
+// Takes over saved settings, checking every value (also used to restore a backup).
+function applyState(s) {
+  if (!s || typeof s !== 'object') return;
+  if (typeof s.bpm === 'number') state.bpm = clamp(s.bpm, BPM_MIN, BPM_MAX);
+  if (typeof s.volume === 'number') state.volume = clamp(s.volume, 0, 1);
+  if (typeof s.quantize === 'boolean') state.quantize = s.quantize;
+  ['autoOffset', 'linkOffset', 'clockOffset'].forEach((k) => {
+    if (typeof s[k] === 'number') state[k] = clamp(s[k], -0.3, 0.3);
+  });
+  if (typeof s.bridgeUrl === 'string' && /^http:\/\/[^\s/]+\/?$/.test(s.bridgeUrl)) state.bridgeUrl = s.bridgeUrl;
+  if (Number.isInteger(s.bank)) state.bank = clamp(s.bank, 0, BANKS.length - 1);
+  // 1.x saved four pads as `pads`; they are the first bank now.
+  const list = Array.isArray(s.sounds) ? s.sounds : Array.isArray(s.pads) ? s.pads : [];
+  list.forEach((p, i) => {
+    if (!state.sounds[i] || !p) return;
+    if (typeof p.pitch === 'number') state.sounds[i].pitch = clamp(p.pitch, -12, 12);
+    if (typeof p.decay === 'number') state.sounds[i].decay = clamp(p.decay, 0, 1);
+    if (typeof p.custom === 'string') state.sounds[i].custom = p.custom.slice(0, 80);
+  });
+  if (typeof s.filter === 'number') state.filter = clamp(s.filter, -1, 1);
+  if (s.fx && typeof s.fx === 'object') {
+    if (FX_TYPES.some((t) => t.id === s.fx.type)) state.fx.type = s.fx.type;
+    if (Number.isInteger(s.fx.beat)) state.fx.beat = clamp(s.fx.beat, 0, FX_BEATS.length - 1);
+    if (typeof s.fx.x === 'number') state.fx.x = clamp(s.fx.x, 0, 1);
+    if (typeof s.fx.y === 'number') state.fx.y = clamp(s.fx.y, 0, 1);
+  }
+  if (s.midiMap && typeof s.midiMap === 'object') {
+    const ids = new Set(MIDI_TARGETS.map((t) => t.id));
+    state.midiMap = {};
+    for (const [k, v] of Object.entries(s.midiMap)) {
+      if (/^[nc][0-9*]{1,2}\.\d{1,3}$/.test(k) && ids.has(v)) state.midiMap[k] = v;
+    }
+  }
 }
 
 let saveTimer = 0;
 function saveState() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
-  }, 300);
+  saveTimer = setTimeout(saveNow, 300);
+}
+function saveNow() {
+  clearTimeout(saveTimer);
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
 }
 
 function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
@@ -393,17 +399,19 @@ const store = (() => {
       const r = indexedDB.open('rollpad', 1);
       r.onupgradeneeded = () => r.result.createObjectStore('samples');
       r.onsuccess = () => ok(r.result);
-      r.onerror = () => fail(r.error);
+      r.onerror = () => { dbp = null; fail(r.error); };   // let the next call try again
     });
     return dbp;
   }
   async function run(mode, fn) {
     const d = await db();
     return new Promise((ok, fail) => {
-      const tx = d.transaction('samples', mode);
+      let tx;
+      // iOS can drop the connection while the app is in the background: reopen next time.
+      try { tx = d.transaction('samples', mode); } catch (e) { dbp = null; fail(e); return; }
       const req = fn(tx.objectStore('samples'));
       tx.oncomplete = () => ok(req && req.result);
-      tx.onerror = () => fail(tx.error);
+      tx.onerror = tx.onabort = () => fail(tx.error);
     });
   }
   return {
@@ -413,15 +421,24 @@ const store = (() => {
   };
 })();
 
+// A read that fails is tried again and never forgets the sound: only a sample that is
+// really gone goes back to the original. Resolves to how many could not be read.
 async function loadCustom() {
+  let failed = 0;
   await Promise.all(state.sounds.map(async (s, i) => {
     if (!s.custom) return;
-    try {
-      const data = await store.get(i);
-      if (!data) { s.custom = null; return; }
-      buffers[i] = await decode(data.slice(0));
-    } catch (e) { s.custom = null; }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await new Promise((ok) => setTimeout(ok, 250 * attempt));
+      try {
+        const data = await store.get(i);
+        if (!data) { s.custom = null; saveState(); return; }
+        buffers[i] = await decode(data.slice(0));
+        return;
+      } catch (e) { /* try again */ }
+    }
+    failed++;
   }));
+  return failed;
 }
 
 async function setCustomSample(i, file) {
@@ -504,6 +521,7 @@ function playVoice(i, t) {
     if (k >= 0) list.splice(k, 1);
     v.prev = null;
     src.disconnect();
+    choke.disconnect();
   };
   lastVoice[i] = v;
   pending[i].push(v);
@@ -1283,10 +1301,11 @@ holdButton($('auto'), () => { if (auto.on) stopAuto(); else startAuto(); });
 // moved onto our own clock.
 const BRIDGE_SAMPLES = 60;           // 15 s of pings: enough to catch a fast round trip
 const PING_MS = 250;
+const DEAD_MS = 2500;                // no answer for this long: the wifi dropped
 const SNAP = 0.03;                   // phase errors above this jump, smaller ones glide
 
 const bridge = {
-  ws: null, connected: false, sync: [], offset: null, pingTimer: 0, retryTimer: 0,
+  ws: null, connected: false, lastSeen: 0, sync: [], offset: null, pingTimer: 0, retryTimer: 0,
   ports: [], peers: 0, tempo: 0,
 };
 const bridgeServed = location.protocol === 'http:' && !/^(localhost|127\.)/.test(location.hostname) || /[?&]bridge/.test(location.search);
@@ -1297,7 +1316,7 @@ function bridgeConnect() {
   try { ws = new WebSocket(`ws://${location.host}/ws`); } catch (e) { return bridgeRetry(); }
   bridge.ws = ws;
   ws.onopen = () => {
-    Object.assign(bridge, { connected: true, sync: [], offset: null });
+    Object.assign(bridge, { connected: true, lastSeen: performance.now(), sync: [], offset: null });
     // A quick burst for a first clock estimate, then a steady ping.
     for (let k = 0; k < 10; k++) setTimeout(bridgePing, k * 40);
     clearInterval(bridge.pingTimer);
@@ -1305,6 +1324,7 @@ function bridgeConnect() {
     renderSync();
   };
   ws.onmessage = (e) => {
+    bridge.lastSeen = performance.now();
     let m;
     try { m = JSON.parse(e.data); } catch (err) { return; }
     if (m.type === 'pong') onPong(m);
@@ -1313,6 +1333,7 @@ function bridgeConnect() {
     else if (m.type === 'ports') { bridge.ports = Array.isArray(m.names) ? m.names.map(String) : []; renderMidiPorts(); }
   };
   ws.onclose = () => {
+    if (bridge.ws !== ws) return;   // already given up on
     clearInterval(bridge.pingTimer);
     Object.assign(bridge, { ws: null, connected: false, ports: [], peers: 0 });
     link.locked = false;
@@ -1328,6 +1349,14 @@ function bridgeRetry() {
 }
 
 function bridgePing() {
+  // When the wifi drops the socket can stay "open" for minutes. Close it ourselves so the
+  // app says so, frees TAP and starts reconnecting.
+  if (bridge.connected && performance.now() - bridge.lastSeen > DEAD_MS) {
+    const ws = bridge.ws;
+    try { ws.close(); } catch (e) { /* ignore */ }
+    ws.onclose();
+    return;
+  }
   if (bridge.ws && bridge.ws.readyState === 1) bridge.ws.send(JSON.stringify({ type: 'ping', c: performance.now() }));
 }
 
@@ -1644,7 +1673,11 @@ async function saveRec() {
   const d = new Date();
   const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') +
     '-' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
-  const file = new File([rec.blob], `rollpad-${stamp}.${rec.ext}`, { type: rec.blob.type });
+  await saveFile(new File([rec.blob], `rollpad-${stamp}.${rec.ext}`, { type: rec.blob.type }));
+}
+
+// Share sheet where there is one (AirDrop, Files…), a download otherwise.
+async function saveFile(file) {
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -1672,6 +1705,88 @@ function toast(text, action, fn, ms = 3500) {
 }
 function hideToast() { $('toast').classList.add('hidden'); }
 $('toast').addEventListener('pointerdown', (e) => { if (e.target === $('toast')) hideToast(); });
+
+// ---------- backup ----------
+// One file with the settings and the user's sounds, to move them to another iPad or
+// between the GitHub Pages app and the bridge app (each address keeps its own storage).
+const BACKUP_APP = 'rollpad-backup';
+const MAX_BACKUP = 340 * 1024 * 1024;
+
+function toBase64(data) {
+  return new Promise((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1));
+    r.onerror = () => fail(r.error);
+    r.readAsDataURL(new Blob([data]));
+  });
+}
+function fromBase64(text) {
+  const bin = atob(text);
+  const out = new Uint8Array(bin.length);
+  for (let k = 0; k < bin.length; k++) out[k] = bin.charCodeAt(k);
+  return out.buffer;
+}
+
+async function makeBackup() {
+  const samples = {};
+  for (let i = 0; i < state.sounds.length; i++) {
+    if (!state.sounds[i].custom) continue;
+    const data = await store.get(i);
+    if (data) samples[i] = await toBase64(data);
+  }
+  const { bridgeUrl, ...settings } = state;   // the address belongs to each device
+  const json = JSON.stringify({ app: BACKUP_APP, v: 1, settings, samples });
+  return new File([json], `rollpad-copia-${new Date().toISOString().slice(0, 10)}.json`, { type: 'application/json' });
+}
+
+// Everything is read and decoded before anything is replaced: a bad file changes nothing.
+async function restoreBackup(file) {
+  if (file.size > MAX_BACKUP) throw new Error('el archivo es demasiado grande');
+  let b;
+  try { b = JSON.parse(await file.text()); } catch (e) { b = null; }
+  if (!b || b.app !== BACKUP_APP || b.v !== 1 || !b.settings || !Array.isArray(b.settings.sounds)) throw new Error('no es una copia de ROLLPAD');
+  const ready = [];
+  for (const [k, text] of Object.entries(b.samples || {})) {
+    const i = Number(k);
+    if (!Number.isInteger(i) || i < 0 || i >= SOUNDS.length || typeof text !== 'string') continue;
+    const data = fromBase64(text);
+    ready.push({ i, data, buf: await decode(data.slice(0)) });
+  }
+  for (const r of ready) await store.put(r.i, r.data);
+  const has = new Set(ready.map((r) => r.i));
+  state.sounds.forEach((s, i) => {
+    Object.assign(s, { pitch: 0, decay: 1, custom: null });
+    if (!has.has(i)) { buffers[i] = defaultBuffers[i]; store.del(i).catch(() => {}); }
+  });
+  const { bridgeUrl, ...settings } = b.settings;
+  applyState(settings);
+  state.sounds.forEach((s, i) => { if (!has.has(i)) s.custom = null; else if (!s.custom) s.custom = 'SONIDO'; });
+  ready.forEach((r) => { buffers[r.i] = r.buf; });
+  saveNow();
+  return ready.length;
+}
+
+// Redraws every control after the whole state changed.
+function refreshAll() {
+  applyVolume(); renderVolume();
+  applyFilter(); renderFilter();
+  applyFxParams(); applyFx(); renderFx();
+  renderBank(); renderBpm(); renderQuant(); renderSync();
+  renderSheet();
+}
+
+$('backupInput').addEventListener('change', async () => {
+  const f = $('backupInput').files[0];
+  $('backupInput').value = '';
+  if (!f || !confirm('Se cambiarán los sonidos y ajustes de este dispositivo por los de la copia. ¿Seguir?')) return;
+  try {
+    const n = await restoreBackup(f);
+    toast(`Copia restaurada (${n} ${n === 1 ? 'sonido tuyo' : 'sonidos tuyos'}).`);
+    refreshAll();
+  } catch (e) {
+    toast('No se ha restaurado: ' + (e && e.message ? e.message : 'archivo no válido'));
+  }
+});
 
 // ---------- settings sheet ----------
 function openSheet() {
@@ -1738,6 +1853,23 @@ function renderSheet() {
     s1.append(grid);
   });
   body.append(s1);
+
+  // Backup
+  const sc = el('section', 'sec');
+  sc.append(el('h3', null, 'Copia de seguridad'));
+  sc.append(el('p', 'hint', 'Guarda tus sonidos, ajustes y mapeo MIDI en un archivo. Sirve para pasarlos a otro iPad o de la app de GitHub a la del puente.'));
+  const save = el('button', 'chip', 'GUARDAR COPIA');
+  save.onclick = async () => {
+    try {
+      const file = await makeBackup();
+      // Reading the sounds can outlast the tap that iOS needs to open the share sheet.
+      toast('Copia lista.', 'GUARDAR', () => saveFile(file), 0);
+    } catch (e) { toast('No se ha podido hacer la copia.'); }
+  };
+  const restore = el('button', 'chip ghost', 'RESTAURAR…');
+  restore.onclick = () => $('backupInput').click();
+  sc.append(save, restore);
+  body.append(sc);
 
   // MIDI
   const s2 = el('section', 'sec');
@@ -1930,7 +2062,8 @@ ctx.onstatechange = () => {
   }, 200);
 };
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') { releaseAll(); return; }
+  if (document.visibilityState === 'hidden') { releaseAll(); saveNow(); return; }
+  bridge.lastSeen = performance.now();   // timers were asleep: give the bridge a fresh chance
   if (ctx.state !== 'running') showPower('Audio en pausa. Toca para reanudar.');
   else requestWakeLock();
 });
@@ -1938,8 +2071,9 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 powerBtn.disabled = true;
-Promise.all([loadDefaults(), loadCustom()]).then(() => {
+Promise.all([loadDefaults(), loadCustom()]).then(([, failed]) => {
   loaded = true;
+  if (failed) toast('No se han podido leer algunos sonidos tuyos. Cierra y vuelve a abrir la app: no se han borrado.', null, null, 8000);
   renderBank();
   powerBtn.disabled = false;
   powerMsg.textContent = 'Toca ON para encender el audio';
